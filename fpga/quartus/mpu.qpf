@@ -1,0 +1,16 @@
+# -------------------------------------------------------------------------- #
+#
+# Quartus II project file -- design "mpu" (matrix processing unit)
+# Target device: Cyclone IV E EP4CE6E22C8 (DE0-Nano class board)
+#
+# Open this file with Quartus II / Quartus Prime to build the FPGA image.
+# All source paths listed in mpu.qsf are relative to this directory.
+#
+# -------------------------------------------------------------------------- #
+
+QUARTUS_VERSION = "13.1"
+DATE = "15:01:12  December 06, 2026"
+
+# Revisions
+
+PROJECT_REVISION = "mpu"

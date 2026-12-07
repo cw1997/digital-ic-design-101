@@ -1,0 +1,12 @@
+# Keep shell scripts LF-only so they run inside WSL/Linux containers unchanged.
+*.sh   text eol=lf
+*.sv   text eol=lf
+*.py   text eol=lf
+*.yaml text eol=lf
+*.yml  text eol=lf
+*.qsf  text eol=lf
+*.sdc  text eol=lf
+*.md   text eol=lf
+
+# Windows-only project files
+*.qpf  text eol=crlf

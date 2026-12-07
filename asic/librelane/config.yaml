@@ -1,0 +1,45 @@
+# =============================================================================
+# LibreLane configuration -- design "mpu_top" (UART matrix-product accelerator)
+# -----------------------------------------------------------------------------
+# PDK          : sky130A / sky130_fd_sc_hd
+# Clock        : clock_i, 20 ns (50 MHz), matches the FPGA constraint
+# Run          : librelane config.yaml            (inside the LibreLane nix-shell)
+# Fast loop    : librelane config.yaml config.fast.yaml   (skips sign-off steps)
+# Synthesis    : librelane -T Yosys.Synthesis config.yaml (area/syntax in ~7 s)
+# Add --dockerized when running from the LibreLane Docker image instead of Nix.
+# Output       : runs/RUN_<timestamp>/final/  (GDS, DEF, LEF, netlist, reports)
+#
+# The flow implements pure RTL only: I/O pads, level shifters and a padframe
+# are out of scope for this teaching project.
+# =============================================================================
+meta:
+  version: 2
+  flow: Classic
+
+# Must match the module name declared in ../../rtl/mpu_top.sv
+DESIGN_NAME: mpu_top
+
+# dir:: paths are resolved relative to this configuration file.
+VERILOG_FILES:
+  - dir::../../rtl/mpu_top.sv
+  - dir::../../rtl/operator/operator_and.sv
+  - dir::../../rtl/operator/operator_shift.sv
+  - dir::../../rtl/uart/uart_baud.sv
+  - dir::../../rtl/uart/uart_rx.sv
+  - dir::../../rtl/uart/uart_tx.sv
+
+CLOCK_PORT: clock_i
+CLOCK_PERIOD: 20.0        # 50 MHz, same value as fpga/quartus/mpu.sdc
+
+PDK: sky130A
+STD_CELL_LIBRARY: sky130_fd_sc_hd
+
+# Small teaching design: keep utilisation low so routing has plenty of slack.
+FP_CORE_UTIL: 35
+PL_TARGET_DENSITY: 0.40
+MAX_FANOUT_CONSTRAINT: 6
+SYNTH_STRATEGY: "AREA 0"
+
+# Equivalence checking is disabled to keep the first run short; enable it once
+# the flow is understood.
+RUN_EQY: false

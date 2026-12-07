@@ -1,0 +1,61 @@
+# =============================================================================
+# Quartus project settings -- design "mpu" (UART matrix-product accelerator / MPU)
+# -----------------------------------------------------------------------------
+# Target device : Cyclone IV E EP4CE6E22C8 (common on DE0-Nano class boards)
+# Source paths  : relative to this directory, so ../../rtl points at the
+#                 RTL root that holds mpu_top.sv.
+# =============================================================================
+
+set_global_assignment -name FAMILY "Cyclone IV E"
+set_global_assignment -name DEVICE EP4CE6E22C8
+set_global_assignment -name TOP_LEVEL_ENTITY mpu_top
+
+set_global_assignment -name VERILOG_FILE ../../rtl/mpu_top.sv
+set_global_assignment -name VERILOG_FILE ../../rtl/operator/operator_and.sv
+set_global_assignment -name VERILOG_FILE ../../rtl/operator/operator_shift.sv
+set_global_assignment -name VERILOG_FILE ../../rtl/uart/uart_baud.sv
+set_global_assignment -name VERILOG_FILE ../../rtl/uart/uart_rx.sv
+set_global_assignment -name VERILOG_FILE ../../rtl/uart/uart_tx.sv
+
+set_global_assignment -name SDC_FILE mpu.sdc
+
+# -----------------------------------------------------------------------------
+# Compilation speed
+# Use every available core. Analysis/synthesis/fitting are parallelisable, so
+# this is the single largest compile-time lever on a multi-core machine.
+# Uncomment the second line on Quartus 13.1+ if "Auto Parallel Synthesis" is
+# available in Compiler Settings (it trades a few percent of QoR for runtime).
+# -----------------------------------------------------------------------------
+set_global_assignment -name NUM_PARALLEL_PROCESSORS ALL
+# set_global_assignment -name AUTO_PARALLEL_SYNTHESIS ON
+
+# Unused pins default to high-impedance inputs to avoid driving external nets.
+set_global_assignment -name RESERVE_ALL_UNUSED_PINS "AS INPUT TRI-STATED"
+set_global_assignment -name RESERVE_ALL_UNUSED_PINS_NO_OUTPUT_GND "AS INPUT TRI-STATED"
+
+# -----------------------------------------------------------------------------
+# Pin assignment template -- edit or uncomment to match your own board.
+# DE0-Nano example: 50 MHz clock on R9, push button on L3, UART RX/TX wired to
+# an external USB-to-TTL adapter.
+# -----------------------------------------------------------------------------
+# set_location_assignment PIN_R9 -to clock_i
+# set_location_assignment PIN_L3 -to reset_ni
+# set_location_assignment PIN_T9 -to serial_rx_i
+# set_location_assignment PIN_R8 -to serial_tx_o
+# set_location_assignment PIN_A8 -to frame_busy_o
+# set_location_assignment PIN_B8 -to frame_done_o
+# set_location_assignment PIN_C8 -to uart_rx_error_o
+# set_location_assignment PIN_D8 -to uart_tx_busy_o
+# set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to clock_i
+# set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to reset_ni
+# set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to serial_rx_i
+# set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to serial_tx_o
+
+# -----------------------------------------------------------------------------
+# Changing the matrix size or baud rate: edit the parameter defaults in the
+# port list of mpu_top.sv, or instantiate "mpu_top" from a thin wrapper module that
+# overrides #(.ROWS(4), .COLS(4), ...).
+# The SDC clock period must follow any change of CLK_FREQ / BAUD_RATE.
+# -----------------------------------------------------------------------------
+
+set_global_assignment -name LAST_QUARTUS_VERSION 13.1

@@ -1,0 +1,45 @@
+# =============================================================================
+# LibreLane fast-iteration overrides -- design "mpu_top"
+# -----------------------------------------------------------------------------
+# Usage, from this directory (inside the LibreLane nix-shell):
+#
+#     librelane config.yaml config.fast.yaml
+#
+# LibreLane merges configuration files left to right, so everything in
+# config.yaml still applies (design name, sources, PDK, clock, placement
+# targets); this file only switches off the steps that exist to verify or
+# polish the layout, never the steps that build it.
+#
+# What is still produced in this mode:
+#   * synthesised gate-level netlist      (yosys-synthesis)
+#   * placed, CTS-balanced, routed layout (floorplan .. detailedrouting)
+#   * GDS + LEF + DEF                     (magic/klayout streamout, writelef)
+#   * multi-corner STA and power          (stapostpnr, ccf)
+#
+# What is skipped, and why it is safe to skip while iterating on RTL:
+#   * DRC / LVS / XOR    -- layout verification, unchanged by RTL edits that
+#                           keep the same cell set; run the full flow before
+#                           calling a revision done.
+#   * antenna repair     -- depends on routing topology only.
+#   * fill insertion     -- density/manufacturability, not function.
+#   * IR-drop report     -- needs a package/power-grid model that a teaching
+#                           design does not have.
+#   * linter             -- run scripts/lint.sh instead, it is more informative
+#                           and does not live inside the flow.
+#
+# Never tape out from this profile: use config.yaml alone for sign-off.
+# =============================================================================
+
+# --- verification-only steps -------------------------------------------------
+RUN_KLAYOUT_DRC: false
+RUN_MAGIC_DRC: false
+RUN_KLAYOUT_XOR: false
+RUN_LVS: false
+
+# --- layout polishing / reporting that does not change connectivity ----------
+RUN_ANTENNA_REPAIR: false
+RUN_FILL_INSERTION: false
+RUN_IRDROP_REPORT: false
+
+# --- redundant lint pass (scripts/lint.sh covers this) -----------------------
+RUN_LINTER: false

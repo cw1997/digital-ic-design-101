@@ -1,0 +1,21 @@
+# Simulation artefacts
+sim_out/
+*.vcd
+*.out
+__pycache__/
+
+# Quartus-generated files
+fpga/quartus/db/
+fpga/quartus/incremental_db/
+fpga/quartus/output_files/
+*.qws
+*.qdf
+
+# LibreLane-generated files
+asic/librelane/runs/
+asic/librelane/final/
+asic/librelane/tmp/
+
+# IDE / local assistant workspace data
+.idea/
+.workbuddy/
