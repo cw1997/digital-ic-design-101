@@ -65,17 +65,17 @@ module uart_tx #(
         end
     end
 
-    assign bit_tick            = baud_tick && (os_cnt == OS[OS_W-1:0] - 1'b1);
-    assign parity_xor          = ^data_q;
-    assign data_ready_o        = (state == S_IDLE);
-    assign transmitter_busy_o  = (state != S_IDLE);
+    assign bit_tick           = baud_tick && (os_cnt == OS[OS_W-1:0] - 1'b1);
+    assign parity_xor         = ^data_q;
+    assign data_ready_o       = (state == S_IDLE);
+    assign transmitter_busy_o = (state != S_IDLE);
 
     always_ff @(posedge clock_i or negedge reset_ni) begin
         if (!reset_ni) begin
-            state    <= S_IDLE;
-            bit_cnt  <= '0;
-            stop_cnt <= '0;
-            data_q   <= '0;
+            state         <= S_IDLE;
+            bit_cnt       <= '0;
+            stop_cnt      <= '0;
+            data_q        <= '0;
             serial_data_o <= 1'b1;
         end else begin
             case (state)
