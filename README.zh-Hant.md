@@ -108,7 +108,7 @@ processing unit），放在它所實例化的葉層模組旁邊，同時讓 `lib
 | 預設時脈 | 50 MHz（`CLOCK_PERIOD = 20 ns`） |
 | 模擬器 | Icarus Verilog 12（`-g2012`）、Verilator 5.x |
 | FPGA 目標 | Intel Cyclone IV E `EP4CE6E22C8`，Quartus II 13.1+ |
-| ASIC 製程 | sky130A，標準元件庫 `sky130_fd_sc_hd` |
+| ASIC 製程 | [sky130A](#107-sky130a-pdk-說明)，標準元件庫 `sky130_fd_sc_hd` |
 | ASIC 流程 | LibreLane（Nix），`meta.version: 2`，Classic flow |
 
 ## 5. 快速開始：五分鐘完成模擬
@@ -482,6 +482,23 @@ librelane --run-tag rows4 config.yaml
 想用 Docker 而非 Nix？在 LibreLane Docker 映像內以相同指令加上 `--dockerized` 執行即可，
 不需要 `nix-shell`。
 
+#### 執行控制旗標
+
+以下皆為 LibreLane 命令列選項，可自由組合。
+
+| 旗標 | 作用 |
+| --- | --- |
+| `--run-tag <名稱>` | 寫入 `runs/<名稱>/` 而非 `runs/RUN_<時間戳>/`，便於並列比較不同參數組合 |
+| `--last-run` | 沿用最新一次 run 目錄 — [10.6.6](#1066-檢視佈局) 的檢視流程必須搭配使用 |
+| `-T <步驟>` / `-F <步驟>` | 在指定步驟 ID 之後停止／從該步驟開始，例如 `-T Yosys.Synthesis` |
+| `--only <步驟>` | 只執行該步驟 ID |
+| `-c KEY=VALUE` | 僅對本次執行覆寫單一設定變數（值為 JSON） |
+| `-j <n>` | 限制底層工具可用的執行緒數 |
+| `--save-views-to <目錄>` | 一次把所有最終視圖複製出 run 目錄 |
+| `-f <流程>` | 改用其他流程：`classic`、`openinklayout`、`openinopenroad`、`openinmagic` 等 |
+| `--condensed` | 精簡日誌輸出，抑制子程序日誌 |
+| `--overwrite` | 覆寫同名的既有 run，而不是拒絕啟動 |
+
 #### 建置速度與迭代模式
 
 以下數字實測於本專案（2 × 2 設計、sky130A 已快取、32 執行緒機器、LibreLane 3.0.17、
@@ -512,37 +529,367 @@ CTS 後重調整 4 秒、置放後修補 3 秒、KLayout XOR 2.5 秒、Yosys 2.5
 
 ### 10.6 檢視結果
 
-每次執行都會在 `config.yaml` 旁建立 `runs/RUN_<時間戳>/`。交付物位於 `final/`：
+每次執行都會在 `config.yaml` 旁建立 `runs/RUN_<時間戳>/`（加上 `--run-tag <名稱>` 則為
+`runs/<名稱>/`）。步驟目錄依流程順序編號（`01-verilator-lint` … `77-klayout-opengui`），
+任何階段的日誌、設定與中間視圖都只差一個 `ls`。以下指令均在 `asic/librelane`、於
+nix-shell 內執行；程式片段會挑選最新的 `runs/RUN_*` 目錄，若你使用 `--run-tag`，請把
+路徑換成 `runs/<名稱>/`。
+
+#### 10.6.1 交付物
 
 | 路徑 | 內容 |
 | --- | --- |
-| `final/gds/mpu_top.gds` | **GDSII 佈局** — 最終投片產物 |
-| `final/lef/mpu_top.lef`、`final/def/` | 供整合使用的抽象與詳細佈局視圖 |
-| `final/nl/mpu_top.nl.v`、`final/pnl/` | 閘級網表（`pnl` 含電源腳位） |
-| `final/sdc/`、`final/spef/`、`final/lib/` | 時序約束、寄生參數、時序庫 |
-| `final/metrics.json`、`final/metrics.csv` | 面積、時序、功耗與簽核指標 |
-| `final/render/` | 佈局的 PNG 渲染圖 |
+| `gds/mpu_top.gds` | **GDSII 佈局** — 最終投片產物（主要 stream-out） |
+| `mag_gds/`、`klayout_gds/` | 供 XOR 檢查比對的兩份各工具 GDSII |
+| `def/mpu_top.def`、`odb/mpu_top.odb` | 詳細佈局的 DEF 文字檔與 OpenDB 二進位檔 |
+| `lef/mpu_top.lef` | 供整合使用的抽象視圖（腳位與障礙物） |
+| `nl/`、`pnl/` | 閘級網表，分別為不含／含電源腳位 |
+| `sdc/mpu_top.sdc` | 實作與 STA 實際使用的約束 |
+| `spef/{nom,min,max}/` | 各 RC corner 的寄生參數 |
+| `lib/<corner>/`、`sdf/<corner>/` | 各 corner 的時序庫與反標延遲 |
+| `mag/`、`spice/`、`vh/`、`json_h/` | Magic 資料庫、SPICE 網表、Verilog header、Yosys JSON |
+| `render/mpu_top.png` | 佈局的 PNG 渲染圖 |
+| `metrics.json`、`metrics.csv` | 該次執行的所有指標 |
 
-在 KLayout 中檢視佈局（於 nix-shell 內）：
+#### 10.6.2 一行指令取得指標摘要
+
+`metrics.json` 是扁平的 `key: value` 對照表；`metrics.csv` 以 `Metric,Value` 兩欄提供相同
+資料，可直接匯入試算表。下列程式片段印出本設計真正在意的數字：
 
 ```bash
-librelane --last-run --flow openinklayout config.yaml
+python3 - <<'PY'
+import glob, json
+run = sorted(glob.glob('runs/RUN_*'))[-1]
+m = json.load(open(f'{run}/final/metrics.json'))
+T = 20.0                                   # CLOCK_PERIOD [ns], keep in sync with config.yaml
+ws = m['timing__setup__ws']
+print(f'run            : {run}')
+print(f'std cells      : {m["design__instance__count__stdcell"]}')
+print(f'std-cell area  : {m["design__instance__area__stdcell"]:.1f} um2')
+print(f'die area       : {m["design__die__area"] / 1e6:.5f} mm2')
+print(f'core util      : {100 * m["design__instance__area__stdcell"] / m["design__core__area"]:.1f} %')
+print(f'setup slack    : {ws:.3f} ns')
+print(f'hold  slack    : {m["timing__hold__ws"]:.3f} ns')
+print(f'Fmax estimate  : {1000 / (T - ws):.1f} MHz')
+print(f'total power    : {m["power__total"] * 1e3:.3f} mW')
+PY
 ```
 
-Windows 11 內建 WSLg，KLayout 會像一般視窗一樣開啟。Windows 10 需要 X server（例如 VcXsrv），
-或者把 `mpu_top.gds` 複製到 Windows，用 KLayout 的 Windows 版本開啟。
+```text
+run            : runs/RUN_2026-12-07_16-47-43
+std cells      : 622
+std-cell area  : 5800.6 um2
+die area       : 0.01538 mm2
+core util      : 50.8 %
+setup slack    : 11.113 ns
+hold  slack    : 0.106 ns
+Fmax estimate  : 112.5 MHz
+total power    : 0.400 mW
+```
 
-值得閱讀的簽核報告：
+除上述之外，其他值得知道的鍵：
 
-- DRC：`runs/RUN_*/<nn>-magic-drc/reports/`、`<nn>-klayout-drc/report/`
-- LVS：`runs/RUN_*/<nn>-netgen-lvs/netgen-lvs.log` → 尋找 `Circuits match uniquely.`
-- STA：`runs/RUN_*/<nn>-openroad-stapostpnr/summary.rpt`
-- 整體日誌：`runs/RUN_*/flow.log`，以及 `error.log` / `warning.log`
+| 鍵 | 單位 | 意義 |
+| --- | --- | --- |
+| `design__instance__count` | 個 | 所有實例，含填充與 tap cell |
+| `design__instance__count__stdcell` | 個 | 僅功能性標準元件（不含填充／tap） |
+| `design__instance__count__class:*` | 個 | 依類別拆分：`sequential_cell`、`clock_buffer`、`timing_repair_buffer`、`tap_cell`、`fill_cell` |
+| `design__instance__area__stdcell` | µm² | 元件面積，即利用率的分子 |
+| `design__die__area`、`design__core__area` | µm² | 晶粒總面積與核心邊界內的面積 |
+| `timing__setup__ws`、`timing__hold__ws` | ns | 所有 corner 的最差餘裕；正值代表有餘裕 |
+| `timing__setup__ws__corner:<corner>` | ns | 同上，但逐 corner 列出 |
+| `clock__skew__worst_setup`、`clock__skew__worst_hold` | ns | CTS 後的最差時脈偏斜 |
+| `power__total` | W | 在預設翻轉率假設下的總功耗 |
+| `route__drc_errors` | 個 | 細部繞線本身回報的違規 |
+| `magic__drc_error__count`、`klayout__drc_error__count` | 個 | 兩套獨立 DRC 簽核結果 |
+| `design__xor_difference__count` | 個 | Magic 與 KLayout 輸出的幾何差異 |
+| `design__lvs_error__count` | 個 | LVS 不匹配數 |
+| `design__power_grid_violation__count` | 個 | 電源網格中未連接的節點 |
+
+#### 10.6.3 估算 Fmax
+
+`timing__setup__ws` 是最慢 corner 上，最長暫存器對暫存器路徑計時後剩下的餘裕。把時脈週期
+縮短正好這麼多，臨界路徑便剛好零餘裕，因此
+
+```text
+Fmax ≈ 1 / (CLOCK_PERIOD − worst setup slack)
+```
+
+本設計在 `CLOCK_PERIOD = 20 ns`、最差餘裕 11.113 ns 下：`1 / 8.887 ns ≈ 112.5 MHz`。
+
+```bash
+python3 - <<'PY'
+import glob, json
+run = sorted(glob.glob('runs/RUN_*'))[-1]
+m = json.load(open(f'{run}/final/metrics.json'))
+T = 20.0
+for key, slack in sorted(m.items()):
+    if key.startswith('timing__setup__ws__corner:'):
+        corner = key.split(':', 1)[1]
+        print(f'{corner:22s} setup {slack:7.3f} ns  ->  {1000 / (T - slack):7.1f} MHz')
+PY
+```
+
+```text
+max_ff_n40C_1v95       setup  14.251 ns  ->    174.0 MHz
+max_ss_100C_1v60       setup  11.113 ns  ->    112.5 MHz
+nom_tt_025C_1v80       setup  13.445 ns  ->    152.6 MHz
+...
+```
+
+請把它讀成一個區間，而不是單一標題數字：製程 corner 決定你看到的是 112 MHz（慢速、高溫、
+低電壓）還是 174 MHz（快速、低溫、高電壓）。三點但書：
+
+- 公式假設只有時脈週期改變。`IO_DELAY_CONSTRAINT` 是週期的**百分比**，而
+  `CLOCK_UNCERTAINTY_CONSTRAINT` 是絕對值，因此真實值會有數個百分點的差距：請把結果
+  視為一階估算，而不是保證。
+- 這是佈線後、多 corner、使用實際傳遞時脈的 STA — 不是矽晶量測。請為片上變異、電壓壓降
+  與老化保留餘裕。
+- 以估算出的週期重跑一次，確認餘裕仍為正，即可驗證：
+
+  ```bash
+  librelane config.yaml -c CLOCK_PERIOD=9 --run-tag fmax-9ns --condensed
+  ```
+
+#### 10.6.4 讀懂時序報告
+
+`55-openroad-stapostpnr/summary.rpt` 是最快的一覽方式：每個 corner 一列，含最差 hold／
+setup 餘裕、TNS、違規數與 max-cap／max-slew 違規。`Overall` 列是所有 corner 中的最差值。
+
+`55-openroad-stapostpnr/<corner>/` 內是對應的 OpenSTA 報告：
+
+| 檔案 | 內含的 OpenSTA 指令 | 觀察重點 |
+| --- | --- | --- |
+| `max.rpt` | `report_checks -path_delay max` | 完整的啟動到捕獲 setup 路徑：閘名稱、扇出、電容、斜率、累積延遲、餘裕 |
+| `min.rpt` | `report_checks -path_delay min` | hold 分析的同一組資訊 |
+| `checks.rpt` | `report_checks -unconstrained` | 沒有任何時脈約束涵蓋的路徑 — 簽核要乾淨就必須為空 |
+| `clock.rpt` | `report_clock_properties` | 週期、波形、時脈為傳遞或理想 |
+
+每份報告開頭都有 `Corner` 標示，即使把檔案複製出 run 目錄，仍能看出它描述的是哪個
+corner。
+
+在 `max.rpt` 中，開頭幾行是時脈網路與 4.000 ns 的 `input external delay` — 那是
+`IO_DELAY_CONSTRAINT: 20`，也就是週期的 20 %。最後幾行會標示 `slack (MET)` ／
+`slack (VIOLATED)` 以及資料到達與要求時間。
+
+繞線違規與元件層 DRC 是兩件事：`44-openroad-detailedrouting/mpu_top.drc` 必須為空，
+`47-checker-trdrc` 會把非空檔案轉成流程錯誤。
+
+#### 10.6.5 合成結果
+
+Yosys 階段會把自己的報告寫到 `06-yosys-synthesis/reports/`：
+
+| 檔案 | 內容 |
+| --- | --- |
+| `stat.rpt` | Yosys `stat`：連線、腳位、元件總數與面積，之後每種 cell 一列 |
+| `stat.json` | 相同資料的機器可讀版本（`modules` → `\mpu_top`） |
+| `pre_synth_chk.rpt`、`chk.rpt` | 組合迴路、多重驅動與未驅動網路 — 必須為空 |
+| `latch.rpt` | 推導出的閂鎖器 — 同步設計必須為空 |
+
+依實例數排序的前幾種 cell，直接取自 `stat.rpt`：
+
+```bash
+awk '/ cells$/{f=1;next} f && $1 ~ /^[0-9]+$/ {print $1, $2, $3}' \
+    runs/RUN_*/06-yosys-synthesis/reports/stat.rpt | sort -nr | head -12
+```
+
+```text
+74 1.94E+03 sky130_fd_sc_hd__dfrtp_2
+27 304.042 sky130_fd_sc_hd__mux2_1
+25 187.68 sky130_fd_sc_hd__and3_2
+21 131.376 sky130_fd_sc_hd__nor2_2
+...
+```
+
+74 個 `dfrtp_2` 是狀態與計數器的正反器；`mux2`／`and3`／`nor2` 那些列則是協定狀態機與
+UART 資料路徑。對應後的網表本體是 `final/nl/mpu_top.nl.v`，
+`06-yosys-synthesis/yosys-synthesis.log` 則包含完整紀錄（含 ABC 對應統計）。
+
+合成是最快的內層迴圈 — 六個步驟、約六秒：
+
+```bash
+librelane -T Yosys.Synthesis config.yaml --run-tag synth --condensed
+```
+
+每次改動 RTL 後都跑一次；面積與元件數立刻反映，同一批六個步驟中的檢查器也會在佈局階段
+花掉數分鐘之前，先抓出閂鎖器、組合迴路與未對應元件。
+
+#### 10.6.6 檢視佈局
+
+三種檢視器都開啟**最後一次** run，因此不必手動輸入路徑（於 nix-shell 內）：
+
+```bash
+librelane --last-run --flow openinklayout  config.yaml   # KLayout: GDS, full layer stack
+librelane --last-run --flow openinopenroad config.yaml   # OpenROAD GUI: ODB, placement and routing
+librelane --last-run --flow openinmagic    config.yaml   # Magic: extraction-level view
+```
+
+三者互補：KLayout 顯示實際繪製的幾何與 sky130 圖層屬性，OpenROAD 顯示元件、腳位、電源網格
+與繞線（附設計資料庫），Magic 顯示萃取／LVS 流程真正看到的內容。
+
+- Windows 11 內建 WSLg，視窗會像原生應用程式一樣出現。
+- Windows 10 需要 X server（例如 VcXsrv），並在 WSL 內設定 `DISPLAY`。
+- 完全沒有圖形介面？每次執行都會產生 `final/render/mpu_top.png`，或把
+  `final/gds/mpu_top.gds` 複製到 Windows，用 KLayout 的 Windows 版本開啟。
+
+#### 10.6.7 簽核總覽
+
+```bash
+RUN=$(ls -d runs/RUN_*/ | tail -1)     # newest timestamped run; use runs/<tag>/ otherwise
+python3 - "$RUN" <<'PY'
+import json, sys
+m = json.load(open(f'{sys.argv[1]}final/metrics.json'))
+for key in ('magic__drc_error__count', 'klayout__drc_error__count',
+            'design__xor_difference__count', 'design__lvs_error__count',
+            'design__power_grid_violation__count', 'design__violations'):
+    print(f'{key:38s} {m.get(key)}')
+PY
+grep -i "Circuits match uniquely" "${RUN}70-netgen-lvs/netgen-lvs.log"
+```
+
+| 檢查 | 報告 |
+| --- | --- |
+| DRC（Magic） | `<nn>-magic-drc/reports/drc.magic.rpt`、`.lyrdb`（用 Magic／KLayout 開 `.lyrdb` 可看到實際圖形） |
+| DRC（KLayout） | `<nn>-klayout-drc/reports/drc.klayout.json`、`.lyrdb` |
+| LVS（Netgen） | `70-netgen-lvs/netgen-lvs.log` → `Circuits match uniquely.` |
+| XOR（Magic 對 KLayout） | `62-klayout-xor/xor.xml` — 差異集合為空才是通過條件 |
+| 天線 | `<nn>-openroad-checkantennas/reports/` |
+| 流程日誌 | `flow.log`，以及整次執行的 `error.log` 與 `warning.log` |
+
+### 10.7 sky130A PDK 說明
+
+#### 它是什麼
+
+SkyWater **SKY130** 是 SkyWater Technology 於 2020 年在 Apache-2.0 授權下公開的 130 nm
+bulk CMOS 製程，也是第一個具備完整開源設計套件、並已在真實晶圓上驗證過的開放製程。
+**sky130A** 是把該製程打包給開源 EDA 工具使用的版本：Liberty 時序模型、LEF 抽象視圖、
+GDS 佈局、SPICE 模型與各工具規則檔，由 `open_pdks` 專案組裝，並由 CIEL 為 LibreLane
+鎖定版本。
+
+本專案不內嵌 PDK。LibreLane 會在首次執行時下載到 `~/.ciel`（約 2 GB），之後每次執行重複
+使用。
+
+> SKY130 是真實量產製程，但開放版本是為原型開發、研究與教學而釋出：沒有晶圓廠支援、
+> 不附 PDK 保固，模型也未經量產簽核認證。
+
+#### 在磁碟上的位置
+
+```text
+~/.ciel/ciel/sky130/versions/<commit>/sky130A/
+├── SOURCES                        # 以哪些上游修訂建置而成
+├── libs.ref/                      # 各元件庫的設計資料
+│   ├── sky130_fd_sc_hd/           # 本專案使用的標準元件
+│   │   ├── lib/                   # Liberty：*_tt_025C_1v80、*_ss_100C_1v60、*_ff_n40C_1v95
+│   │   ├── lef/, techlef/         # 元件抽象視圖與技術 LEF
+│   │   ├── gds/                   # stream-out 所需的元件佈局
+│   │   ├── cdl/, spice/           # LVS 與萃取所需的電晶體層視圖
+│   │   └── verilog/, mag/, maglef/
+│   ├── sky130_fd_io/              # I/O pad（本專案未使用）
+│   ├── sky130_fd_pr/              # 基本元件
+│   ├── sky130_fd_sc_hvl/          # 高壓元件
+│   ├── sky130_ml_xx_hd/           # 輔助用元件庫（本專案未使用）
+│   └── sky130_sram_macros/        # SRAM macro（本專案未使用）
+└── libs.tech/                     # 規則檔與工具設定
+    ├── magic/                     # sky130A.tech、sky130A.magicrc
+    ├── klayout/                   # tech/*.lyt、*.lyp、*.map、drc/、lvs/
+    ├── netgen/                    # sky130A_setup.tcl（LVS 元件比對）
+    ├── openlane/                  # 各元件庫的流程預設值與 OpenRCX 規則
+    └── ngspice/, irsim/, xschem/, qflow/
+```
+
+`PDK_ROOT` 指向**版本目錄**（`.../versions/<commit>`），而不是 `~/.ciel` 本身。啟用 CIEL
+（預設）時傳 `--pdk-root ~/.ciel`，LibreLane 會自行挑選並匯出該版本目錄；使用
+`--manual-pdk` 時，則把 `--pdk-root` 指向直接包含 `sky130A/` 的目錄。
+
+#### 標準元件庫系列
+
+PDK 以同一組 1.8 V 元件提供多個系列，本專案使用 `sky130_fd_sc_hd`：
+
+| 元件庫 | 特性 |
+| --- | --- |
+| `sky130_fd_sc_hd` | **高密度** — 元件最小，是預設值，也是本專案所用 |
+| `sky130_fd_sc_hdll` | 高密度、低漏電 — 較慢，靜態功耗較低 |
+| `sky130_fd_sc_hs` | 高速 — 元件較大、驅動力較強 |
+| `sky130_fd_sc_hvl` | 高壓 — 厚氧化層元件，可用於較高電源 |
+| `sky130_fd_sc_ms`／`ls` | 中速與低速系列 |
+
+只有當你的 PDK 版本中確實存在 `libs.ref/<元件庫>` 目錄時才能使用該系列
+（`ls $PDK_ROOT/sky130A/libs.ref`）。`config.yaml` 明確設定了 `STD_CELL_LIBRARY`，因此
+單靠 `-s/--scl` 旗標不會改變它 — 請直接修改該變數。
+
+元件名稱讀作 `sky130_fd_sc_hd__<功能>_<驅動力>`，例如 `and2_2`（2 輸入 AND、驅動力 2）、
+`dfrtp_2`（具非同步 reset 的 D 正反器）、`clkbuf_16`（16 倍驅動力時脈緩衝器）。本流程中
+會用到的元件家族：
+
+| 元件 | 角色 |
+| --- | --- |
+| `conb_1` | 定態高／低電位產生器（`HI`／`LO` 腳位） |
+| `tapvpwrvgnd_1` | well tap cell，將 n-well 與基體接地 |
+| `decap_3` | 去耦電容，同時作為端點（end-cap）元件 |
+| `fill_1`、`fill_2` | 填充 cell，維持擴散區密度合法 |
+| `diode_2` | 天線二極體，由天線修復插入 |
+| `clkdlybuf4s25_1` | 延遲緩衝器，由重調整器插入以修 hold |
+
+每個 cell 除了 `VPWR`／`VGND` 電源腳位，另有 `VPB`／`VNB` 基體偏壓腳位 — 這正是 PDK 宣告
+`SCL_POWER_PINS: [VPWR, VPB]` 與 `SCL_GROUND_PINS: [VGND, VNB]` 的原因。
+
+#### Corner
+
+corner 名稱格式為 `<RC>_<製程>_<溫度>_<電壓>`，例如 `nom_ss_100C_1v60` 代表 nominal 寄生
+參數、slow-slow 製程、100 °C、1.60 V。
+
+| 欄位 | 值 | 意義 |
+| --- | --- | --- |
+| RC | `nom`、`min`、`max` | 導線電阻／電容 corner（OpenRCX 規則） |
+| 製程 | `tt`、`ss`、`ff` | typical、slow、fast 電晶體模型 |
+| 溫度 | `025C`、`100C`、`n40C` | 25 °C、100 °C、−40 °C |
+| 電壓 | `1v80`、`1v60`、`1v95` | 1.8 V 核心電源的標稱值與 ±10 % |
+
+溫度與電壓是與製程 corner 綁定，而非獨立掃描：`tt` 配 25 °C／1.80 V、`ss` 配 100 °C／
+1.60 V、`ff` 配 −40 °C／1.95 V。如此得到三個 PVT 點，再乘上三個 RC corner，共 **9 個
+corner**，正好就是 `config.yaml` 中的 `STA_CORNERS`。`DEFAULT_CORNER`
+（`nom_tt_025C_1v80`）是合成與單 corner 步驟使用的 corner。setup 由慢速 corner 決定
+（`ss`、100 °C、1.60 V），hold 由快速 corner 決定（`ff`、−40 °C、1.95 V）— 這就是
+[10.6.3](#1063-估算-fmax) 給出區間而非單一頻率的原因。
+
+#### 流程實際取用的內容
+
+| PDK 產物 | 檔案（位於 `sky130A/` 下） | 使用步驟 |
+| --- | --- | --- |
+| 技術 LEF | `libs.ref/sky130_fd_sc_hd/techlef/*__nom.tlef` | 平面規劃、置放、繞線、STA |
+| 元件 LEF | `libs.ref/sky130_fd_sc_hd/lef/sky130_fd_sc_hd.lef` | 置放、細部繞線 |
+| Liberty | `libs.ref/sky130_fd_sc_hd/lib/*.lib` | Yosys 對應、OpenSTA、CTS、重調整 |
+| GDS | `libs.ref/sky130_fd_sc_hd/gds/*.gds` | Magic 與 KLayout stream-out |
+| CDL、SPICE | `libs.ref/sky130_fd_sc_hd/cdl/`、`spice/` | Netgen LVS、Magic 萃取 |
+| Magic 技術檔 | `libs.tech/magic/sky130A.tech`、`sky130A.magicrc` | Magic DRC、萃取、stream-out |
+| KLayout 技術檔 | `libs.tech/klayout/tech/*.lyt`、`*.lyp`、`*.map` | KLayout DRC、XOR、渲染 |
+| Netgen 設定 | `libs.tech/netgen/sky130A_setup.tcl` | LVS 元件比對與腳位互換 |
+| OpenRCX 規則 | `libs.tech/openlane/rules.openrcx.sky130A.{nom,min,max}.spef_extractor` | 寄生參數萃取（SPEF） |
+| 元件黑名單 | `libs.tech/openlane/sky130_fd_sc_hd/no_synth.cells`、`drc_exclude.cells` | 合成與 PnR 排除 |
+| 軌道資訊 | `libs.tech/openlane/sky130_fd_sc_hd/tracks.info` | 平面規劃的繞線軌道 |
+| 流程預設值 | `libs.tech/openlane/config.tcl`、`sky130_fd_sc_hd/config.tcl` | 電源網格間距／寬度、tap 距離、CTS 緩衝器清單、IO 腳位層 |
+
+最後一列就是 [`config.yaml`](asic/librelane/config.yaml) 內那些數字的來源：例如
+`FP_TAPCELL_DIST: 13`、`PDN_VPITCH: 153.6`、`CTS_ROOT_BUFFER: sky130_fd_sc_hd__clkbuf_16`、
+`IO_PIN_H_LAYER: met3`、`GRT_LAYER_ADJUSTMENTS: 0.99,0,0,0,0,0`。在設計設定中覆寫 PDK
+預設值是允許的，`MAX_FANOUT_CONSTRAINT: 6` 正是如此。
+
+#### 實務注意事項
+
+- **版本鎖定。** 每次 `~/.ciel` 下載都會落在自己的 `versions/<commit>` 目錄，因此升級
+  PDK 不會悄悄改變舊的 run。`SOURCES` 記錄上游修訂；LibreLane 會在 `flow.log` 印出所選
+  路徑。
+- **磁碟與時間。** PDK 約 2 GB、Nix store 約 3 GB；首次執行需數分鐘解包，之後立即可用。
+- **其他製程或元件庫。** `-p/--pdk` 可選用其他 PDK，但本專案的 `config.yaml` 是為
+  sky130A／`sky130_fd_sc_hd` 撰寫的；換製程時請預期需要重新調整平面規劃與電源網變數。
+- **參考資料。** SkyWater PDK 文件 <https://skywater-pdk.readthedocs.io/>、`open_pdks`
+  <https://github.com/RTimothyEdwards/open_pdks>、CIEL
+  <https://github.com/efabless/ciel>。
 
 ## 11. 參考結果
 
 以下數據量測自本專案（2 × 2 矩陣、目標 50 MHz、sky130A `sky130_fd_sc_hd`、Classic flow、
-`FP_CORE_UTIL: 35`、`PL_TARGET_DENSITY: 0.40`）：
+`FP_CORE_UTIL: 35`、`PL_TARGET_DENSITY_PCT: 40`）：
 
 | 指標 | 數值 |
 | --- | --- |
@@ -551,6 +898,7 @@ Windows 11 內建 WSLg，KLayout 會像一般視窗一樣開啟。Windows 10 需
 | 核心利用率 | 50.8 % |
 | 最差 setup 餘裕 | +11.11 ns（`max_ss_100C_1v60`） |
 | 最差 hold 餘裕 | +0.11 ns（`min_ff_n40C_1v95`） |
+| 估算 Fmax | 慢速 corner 約 112 MHz、快速 corner 約 174 MHz（[10.6.3](#1063-估算-fmax)） |
 | 時脈樹合成後偏斜 | 最差 0.41 ns，setup/hold 違規 0 |
 | DRC（Magic + KLayout） | 0 個違規 |
 | LVS（Netgen） | Circuits match uniquely |
@@ -574,7 +922,7 @@ Windows 11 內建 WSLg，KLayout 會像一般視窗一樣開啟。Windows 10 需
 | `bash: $'\r': command not found` | 腳本使用 CRLF 換行。本專案的 `.gitattributes` 已避免此問題；否則執行 `sed -i 's/\r$//' scripts/*.sh`。 |
 | 在 `/mnt/d` 上建置極慢或出現 `Input/output error` | Windows 磁碟透過 9p 的 I/O 很慢。把專案複製到 Linux home（`cp -r /mnt/d/... ~/`）後重跑。 |
 | 第一次執行在下載 PDK 時停住 | 正在把 sky130A 下載到 `~/.ciel`（數 GB）。重跑即可續傳，並確認磁碟空間足夠。 |
-| `[GPL-0302] Target density ... is too low` | 對小型設計無害；想消除警告可把 `PL_TARGET_DENSITY` 調高（例如 0.5）。 |
+| `[GPL-0302] Target density ... is too low` | 對小型設計無害；想消除警告可把 `PL_TARGET_DENSITY_PCT` 調高（例如 50）。 |
 | KLayout 視窗沒有出現 | 缺少圖形介面：Windows 10 需 X server，Windows 11 有 WSLg。或直接用 KLayout 的 Windows 版本開啟 `final/gds/mpu_top.gds`。 |
 | `Specified license is not valid for this machine`（Quartus） | 安裝有效的 Quartus license，或改用 Quartus Prime Lite（支援 Cyclone IV）。 |
 | testbench 卡住不結束 | 檢查 DUT 與 testbench 的 `CLK_FREQ`/`BAUD_RATE` 是否一致；TB 的位元週期是由這些參數計算出來的。 |

@@ -113,7 +113,7 @@ instantiates, and it keeps the `librelane`/Quartus file lists short and easy to 
 | Default clock | 50 MHz (`CLOCK_PERIOD = 20 ns`) |
 | Simulators | Icarus Verilog 12 (`-g2012`), Verilator 5.x |
 | FPGA target | Intel Cyclone IV E `EP4CE6E22C8`, Quartus II 13.1+ |
-| ASIC PDK | sky130A, standard cells `sky130_fd_sc_hd` |
+| ASIC PDK | [sky130A](#107-the-sky130a-pdk), standard cells `sky130_fd_sc_hd` |
 | ASIC flow | LibreLane (Nix), `meta.version: 2`, Classic flow |
 
 ## 5. Quick start: simulate in five minutes
@@ -508,6 +508,23 @@ librelane --run-tag rows4 config.yaml
 Docker instead of Nix? Run the same command with `--dockerized` from the LibreLane
 Docker image; no `nix-shell` is needed there.
 
+#### Run-control flags
+
+Every flag below is a LibreLane CLI option; combine them freely.
+
+| Flag | Effect |
+| --- | --- |
+| `--run-tag <name>` | Write to `runs/<name>/` instead of `runs/RUN_<timestamp>/`, so parameter sets can be compared side by side |
+| `--last-run` | Reuse the newest run directory — required by the viewer flows in [10.6.6](#1066-view-the-layout) |
+| `-T <step>` / `-F <step>` | Stop after / start at a step id, e.g. `-T Yosys.Synthesis` |
+| `--only <step>` | Run exactly one step id |
+| `-c KEY=VALUE` | Override one configuration variable for this run only (value is JSON) |
+| `-j <n>` | Cap the number of threads used by the underlying tools |
+| `--save-views-to <dir>` | Copy the final views out of the run directory in one go |
+| `-f <flow>` | Select another flow: `classic`, `openinklayout`, `openinopenroad`, `openinmagic`, … |
+| `--condensed` | Compact log output with subprocess logs suppressed |
+| `--overwrite` | Reuse an existing run tag instead of refusing to start |
+
 #### Build speed and iteration profiles
 
 Measured on this repository (2 × 2 design, sky130A cached, 32-thread machine,
@@ -542,40 +559,387 @@ CTS 7 s, KLayout DRC 5 s, post-CTS resizing 4 s, placement repair 3 s, KLayout X
 
 ### 10.6 Inspect the results
 
-Every run creates `runs/RUN_<timestamp>/` next to `config.yaml`. The deliverables live
-in `final/`:
+Every run writes `runs/RUN_<timestamp>/` next to `config.yaml` (`--run-tag <name>` gives
+`runs/<name>/` instead). Step directories are numbered in flow order
+(`01-verilator-lint` … `77-klayout-opengui`), so the log, configuration and intermediate
+views of any stage are one `ls` away. All commands below are run from `asic/librelane`
+inside the nix-shell, and the snippets pick the newest `runs/RUN_*` directory — swap in
+your tag (`runs/<name>/`) if you built with `--run-tag`.
+
+#### 10.6.1 Deliverables in `final/`
 
 | Path | Content |
 | --- | --- |
-| `final/gds/mpu_top.gds` | **GDSII layout** — the tape-out artefact |
-| `final/lef/mpu_top.lef`, `final/def/` | Abstract and detailed layout views for integration |
-| `final/nl/mpu_top.nl.v`, `final/pnl/` | Gate-level netlist (with power pins for `pnl`) |
-| `final/sdc/`, `final/spef/`, `final/lib/` | Timing constraints, parasitics, timing library |
-| `final/metrics.json`, `final/metrics.csv` | Area, timing, power and sign-off metrics |
-| `final/render/` | PNG renderings of the layout |
+| `gds/mpu_top.gds` | **GDSII layout** — the tape-out artefact (primary stream-out) |
+| `mag_gds/`, `klayout_gds/` | the two per-tool GDSII files that the XOR check compares |
+| `def/mpu_top.def`, `odb/mpu_top.odb` | detailed layout as DEF text and as an OpenDB binary |
+| `lef/mpu_top.lef` | abstract (pin and obstruction) view for integration |
+| `nl/`, `pnl/` | gate-level netlist, with and without power pins |
+| `sdc/mpu_top.sdc` | the constraints that implementation and STA actually used |
+| `spef/{nom,min,max}/` | extracted parasitics per RC corner |
+| `lib/<corner>/`, `sdf/<corner>/` | per-corner timing library and back-annotated delays |
+| `mag/`, `spice/`, `vh/`, `json_h/` | Magic database, SPICE netlist, Verilog header, Yosys JSON |
+| `render/mpu_top.png` | PNG rendering of the layout |
+| `metrics.json`, `metrics.csv` | every metric of the run |
 
-View the layout in KLayout (inside the nix-shell):
+#### 10.6.2 Metric summary in one command
+
+`metrics.json` is a flat `key: value` map; `metrics.csv` holds the same data as
+`Metric,Value` rows for spreadsheets. This snippet prints the numbers that matter for
+this design:
 
 ```bash
-librelane --last-run --flow openinklayout config.yaml
+python3 - <<'PY'
+import glob, json
+run = sorted(glob.glob('runs/RUN_*'))[-1]
+m = json.load(open(f'{run}/final/metrics.json'))
+T = 20.0                                   # CLOCK_PERIOD [ns], keep in sync with config.yaml
+ws = m['timing__setup__ws']
+print(f'run            : {run}')
+print(f'std cells      : {m["design__instance__count__stdcell"]}')
+print(f'std-cell area  : {m["design__instance__area__stdcell"]:.1f} um2')
+print(f'die area       : {m["design__die__area"] / 1e6:.5f} mm2')
+print(f'core util      : {100 * m["design__instance__area__stdcell"] / m["design__core__area"]:.1f} %')
+print(f'setup slack    : {ws:.3f} ns')
+print(f'hold  slack    : {m["timing__hold__ws"]:.3f} ns')
+print(f'Fmax estimate  : {1000 / (T - ws):.1f} MHz')
+print(f'total power    : {m["power__total"] * 1e3:.3f} mW')
+PY
 ```
 
-Windows 11 ships WSLg, so KLayout opens as a normal window. On Windows 10 you need an
-X server (e.g. VcXsrv) or you can copy `mpu_top.gds` to Windows and open it with the KLayout
-Windows build.
+```text
+run            : runs/RUN_2026-12-07_16-47-43
+std cells      : 622
+std-cell area  : 5800.6 um2
+die area       : 0.01538 mm2
+core util      : 50.8 %
+setup slack    : 11.113 ns
+hold  slack    : 0.106 ns
+Fmax estimate  : 112.5 MHz
+total power    : 0.400 mW
+```
 
-Sign-off reports to read:
+Keys worth knowing beyond those above:
 
-- DRC: `runs/RUN_*/<nn>-magic-drc/reports/`, `<nn>-klayout-drc/report/`
-- LVS: `runs/RUN_*/<nn>-netgen-lvs/netgen-lvs.log` → look for
-  `Circuits match uniquely.`
-- STA: `runs/RUN_*/<nn>-openroad-stapostpnr/summary.rpt`
-- Overall log: `runs/RUN_*/flow.log`, plus `error.log` / `warning.log`
+| Key | Unit | Meaning |
+| --- | --- | --- |
+| `design__instance__count` | count | every instance, fill and tap cells included |
+| `design__instance__count__stdcell` | count | functional standard cells only (no fill/tap) |
+| `design__instance__count__class:*` | count | breakdown by class: `sequential_cell`, `clock_buffer`, `timing_repair_buffer`, `tap_cell`, `fill_cell` |
+| `design__instance__area__stdcell` | µm² | cell area, the numerator of utilisation |
+| `design__die__area`, `design__core__area` | µm² | total die area and the area inside the core margins |
+| `timing__setup__ws`, `timing__hold__ws` | ns | worst slack over all corners; positive is good |
+| `timing__setup__ws__corner:<corner>` | ns | the same slack per corner |
+| `clock__skew__worst_setup`, `clock__skew__worst_hold` | ns | worst clock skew after CTS |
+| `power__total` | W | total power at the default activity assumption |
+| `route__drc_errors` | count | violations reported by detailed routing itself |
+| `magic__drc_error__count`, `klayout__drc_error__count` | count | independent DRC sign-off results |
+| `design__xor_difference__count` | count | Magic-vs-KLayout geometry differences |
+| `design__lvs_error__count` | count | LVS mismatches |
+| `design__power_grid_violation__count` | count | unconnected nodes in the power grid |
+
+#### 10.6.3 Estimating Fmax
+
+`timing__setup__ws` is the slack left over after the longest register-to-register path
+has been timed at the slowest corner. Shrinking the clock period by exactly that slack
+puts the critical path at zero slack, so
+
+```text
+Fmax ≈ 1 / (CLOCK_PERIOD − worst setup slack)
+```
+
+For this design at `CLOCK_PERIOD = 20 ns` and a worst slack of 11.113 ns:
+`1 / 8.887 ns ≈ 112.5 MHz`.
+
+```bash
+python3 - <<'PY'
+import glob, json
+run = sorted(glob.glob('runs/RUN_*'))[-1]
+m = json.load(open(f'{run}/final/metrics.json'))
+T = 20.0
+for key, slack in sorted(m.items()):
+    if key.startswith('timing__setup__ws__corner:'):
+        corner = key.split(':', 1)[1]
+        print(f'{corner:22s} setup {slack:7.3f} ns  ->  {1000 / (T - slack):7.1f} MHz')
+PY
+```
+
+```text
+max_ff_n40C_1v95       setup  14.251 ns  ->    174.0 MHz
+max_ss_100C_1v60       setup  11.113 ns  ->    112.5 MHz
+nom_tt_025C_1v80       setup  13.445 ns  ->    152.6 MHz
+...
+```
+
+Read it as an interval, not a single headline number: the process corner decides
+whether you are looking at 112 MHz (slow, hot, low voltage) or 174 MHz (fast, cold,
+high voltage). Three caveats:
+
+- The formula assumes only the clock period changes. `IO_DELAY_CONSTRAINT` is a
+  *percentage* of the period while `CLOCK_UNCERTAINTY_CONSTRAINT` is absolute, so the real
+  value differs by a few percent: treat the result as a first-order estimate, not a
+  guarantee.
+- It is post-route, multi-corner STA with propagated clock — not silicon. Keep margin for
+  on-chip variation, voltage droop and ageing.
+- Confirm it by re-running at the estimated period and checking that slack stays positive:
+
+  ```bash
+  librelane config.yaml -c CLOCK_PERIOD=9 --run-tag fmax-9ns --condensed
+  ```
+
+#### 10.6.4 Reading the timing reports
+
+`55-openroad-stapostpnr/summary.rpt` is the fastest way to see everything at once: one
+row per corner with worst hold/setup slack, TNS, violation counts and max-cap/max-slew
+violations. The `Overall` row is the worst value across corners.
+
+`55-openroad-stapostpnr/<corner>/` holds the underlying OpenSTA reports:
+
+| File | OpenSTA command it contains | What to look for |
+| --- | --- | --- |
+| `max.rpt` | `report_checks -path_delay max` | full launch-to-capture setup path: gate names, fanout, capacitance, slew, cumulative delay, slack |
+| `min.rpt` | `report_checks -path_delay min` | the same for hold |
+| `checks.rpt` | `report_checks -unconstrained` | paths that no clock constraint covers — must be empty for a clean sign-off |
+| `clock.rpt` | `report_clock_properties` | period, waveform, propagated-vs-ideal clock |
+
+Each report opens with a `Corner` banner, so a file copied out of the run directory still
+says which corner it describes.
+
+Inside `max.rpt`, the early lines are the clock network and the
+`input external delay` of 4.000 ns — that is `IO_DELAY_CONSTRAINT: 20`, i.e. 20 % of the
+period. The last lines carry `slack (MET)`/`slack (VIOLATED)` and the data arrival and
+required times.
+
+Routing violations are separate from cell-level DRC: `44-openroad-detailedrouting/mpu_top.drc`
+must be empty, and `47-checker-trdrc` turns a non-empty file into a flow error.
+
+#### 10.6.5 Synthesis results
+
+The Yosys stage writes its own report set to `06-yosys-synthesis/reports/`:
+
+| File | Content |
+| --- | --- |
+| `stat.rpt` | Yosys `stat`: wires, ports, total cells and area, then one line per cell type |
+| `stat.json` | the same data, machine-readable (`modules` → `\mpu_top`) |
+| `pre_synth_chk.rpt`, `chk.rpt` | combinational loops, multiply driven and undriven nets — must be empty |
+| `latch.rpt` | inferred latches — must be empty for a synchronous design |
+
+Top cell types by instance count, straight from `stat.rpt`:
+
+```bash
+awk '/ cells$/{f=1;next} f && $1 ~ /^[0-9]+$/ {print $1, $2, $3}' \
+    runs/RUN_*/06-yosys-synthesis/reports/stat.rpt | sort -nr | head -12
+```
+
+```text
+74 1.94E+03 sky130_fd_sc_hd__dfrtp_2
+27 304.042 sky130_fd_sc_hd__mux2_1
+25 187.68 sky130_fd_sc_hd__and3_2
+21 131.376 sky130_fd_sc_hd__nor2_2
+...
+```
+
+The 74 `dfrtp_2` cells are the state and counter flip-flops; the `mux2`/`and3`/`nor2` rows
+are the protocol FSM and the UART datapath. The mapped netlist itself is `final/nl/mpu_top.nl.v`,
+and `06-yosys-synthesis/yosys-synthesis.log` contains the full transcript including the
+ABC mapping statistics.
+
+Synthesis is the fast inner loop — six steps, about six seconds:
+
+```bash
+librelane -T Yosys.Synthesis config.yaml --run-tag synth --condensed
+```
+
+Run it after every RTL edit; area and cell count change immediately, and the checkers in
+the same six steps catch latches, combinational loops and unmapped cells before the layout
+stages spend minutes on them.
+
+#### 10.6.6 View the layout
+
+All three viewers open the *last* run, so no path has to be typed (inside the nix-shell):
+
+```bash
+librelane --last-run --flow openinklayout  config.yaml   # KLayout: GDS, full layer stack
+librelane --last-run --flow openinopenroad config.yaml   # OpenROAD GUI: ODB, placement and routing
+librelane --last-run --flow openinmagic    config.yaml   # Magic: extraction-level view
+```
+
+The three are complementary: KLayout shows the drawn geometry with the sky130 layer
+properties, OpenROAD shows cells, pins, power grid and routing with the design database
+attached, and Magic shows what the extraction/LVS flow actually sees.
+
+- Windows 11 ships WSLg, so the window appears like a native application.
+- Windows 10 needs an X server (e.g. VcXsrv) and `DISPLAY` set in WSL.
+- No GUI at all? `final/render/mpu_top.png` is written by every run, or copy
+  `final/gds/mpu_top.gds` to Windows and open it with the KLayout Windows build.
+
+#### 10.6.7 Sign-off at a glance
+
+```bash
+RUN=$(ls -d runs/RUN_*/ | tail -1)     # newest timestamped run; use runs/<tag>/ otherwise
+python3 - "$RUN" <<'PY'
+import json, sys
+m = json.load(open(f'{sys.argv[1]}final/metrics.json'))
+for key in ('magic__drc_error__count', 'klayout__drc_error__count',
+            'design__xor_difference__count', 'design__lvs_error__count',
+            'design__power_grid_violation__count', 'design__violations'):
+    print(f'{key:38s} {m.get(key)}')
+PY
+grep -i "Circuits match uniquely" "${RUN}70-netgen-lvs/netgen-lvs.log"
+```
+
+| Check | Report |
+| --- | --- |
+| DRC (Magic) | `<nn>-magic-drc/reports/drc.magic.rpt`, `.lyrdb` (open the `.lyrdb` in Magic/KLayout to see the shapes) |
+| DRC (KLayout) | `<nn>-klayout-drc/reports/drc.klayout.json`, `.lyrdb` |
+| LVS (Netgen) | `70-netgen-lvs/netgen-lvs.log` → `Circuits match uniquely.` |
+| XOR (Magic vs KLayout) | `62-klayout-xor/xor.xml` — an empty difference set is the pass condition |
+| Antenna | `<nn>-openroad-checkantennas/reports/` |
+| Flow logs | `flow.log`, plus `error.log` and `warning.log` for the run as a whole |
+
+### 10.7 The sky130A PDK
+
+#### What it is
+
+SkyWater **SKY130** is a 130 nm bulk CMOS process whose PDK SkyWater Technology published
+in 2020 under the Apache-2.0 licence — the first open, silicon-proven process with a
+complete open-source design kit. **sky130A** is the packaging of that process for
+open-source EDA tools: Liberty timing models, LEF abstracts, GDS layouts, SPICE models and
+the tool rule decks, assembled by the `open_pdks` project and version-pinned for LibreLane
+by CIEL.
+
+Nothing is vendored into this repository. LibreLane downloads the PDK on first use into
+`~/.ciel` (about 2 GB) and reuses it for every later run.
+
+> SKY130 is a real production process, but the open release is intended for prototyping,
+> research and teaching: there is no foundry support, no PDK warranty, and the models are
+> not qualified for production sign-off.
+
+#### Where it lives on disk
+
+```
+~/.ciel/ciel/sky130/versions/<commit>/sky130A/
+├── SOURCES                        # what was built, and from which revisions
+├── libs.ref/                      # design data per library
+│   ├── sky130_fd_sc_hd/           # the standard cells used by this project
+│   │   ├── lib/                   # Liberty: *_tt_025C_1v80, *_ss_100C_1v60, *_ff_n40C_1v95
+│   │   ├── lef/, techlef/         # cell abstracts and technology LEF
+│   │   ├── gds/                   # cell layouts needed by stream-out
+│   │   ├── cdl/, spice/           # transistor-level views for LVS and extraction
+│   │   └── verilog/, mag/, maglef/
+│   ├── sky130_fd_io/              # I/O pads (unused here)
+│   ├── sky130_fd_pr/              # primitive devices
+│   ├── sky130_fd_sc_hvl/          # high-voltage cells
+│   ├── sky130_ml_xx_hd/           # auxiliary library (unused here)
+│   └── sky130_sram_macros/        # SRAM macros (unused here)
+└── libs.tech/                     # rule decks and tool setup
+    ├── magic/                     # sky130A.tech, sky130A.magicrc
+    ├── klayout/                   # tech/*.lyt, *.lyp, *.map, drc/, lvs/
+    ├── netgen/                    # sky130A_setup.tcl (LVS device matching)
+    ├── openlane/                  # per-library flow defaults + OpenRCX rules
+    └── ngspice/, irsim/, xschem/, qflow/
+```
+
+`PDK_ROOT` resolves to the **version directory** (`.../versions/<commit>`), not to
+`~/.ciel` itself. With CIEL enabled (the default) pass `--pdk-root ~/.ciel` and LibreLane
+picks and exports the versioned directory; with `--manual-pdk`, point `--pdk-root` at a
+directory that directly contains `sky130A/`.
+
+#### Standard-cell flavours
+
+The PDK ships several families of the same 1.8 V cell set. This project uses
+`sky130_fd_sc_hd`:
+
+| Library | Character |
+| --- | --- |
+| `sky130_fd_sc_hd` | **High density** — smallest cells, the default and what this project uses |
+| `sky130_fd_sc_hdll` | High density, low leakage — slower, less static power |
+| `sky130_fd_sc_hs` | High speed — larger cells, more drive |
+| `sky130_fd_sc_hvl` | High voltage — thick-oxide devices for higher supply |
+| `sky130_fd_sc_ms` / `ls` | Medium and low speed variants |
+
+A family can only be used if its `libs.ref/<library>` directory exists in your PDK
+revision (`ls $PDK_ROOT/sky130A/libs.ref`). `config.yaml` sets `STD_CELL_LIBRARY`
+explicitly, so the `-s/--scl` flag alone will not change it — edit the variable.
+
+Cell names read as `sky130_fd_sc_hd__<function>_<drive>`, for example
+`and2_2` (2-input AND, drive 2), `dfrtp_2` (D flip-flop, async reset), `clkbuf_16` (clock
+buffer, 16× drive). Cell families that matter in this flow:
+
+| Cell | Role |
+| --- | --- |
+| `conb_1` | Tie-high / tie-low constant generator (`HI`/`LO` pins) |
+| `tapvpwrvgnd_1` | Well-tap cell tying the n-well and substrate |
+| `decap_3` | Decoupling capacitor, also used as the end-cap cell |
+| `fill_1`, `fill_2` | Fill cells that keep diffusion density legal |
+| `diode_2` | Antenna diode inserted by antenna repair |
+| `clkdlybuf4s25_1` | Delay buffer the resizer inserts to fix hold violations |
+
+Every cell has `VPWR`/`VGND` power pins plus `VPB`/`VNB` body-bias pins, which is why the
+PDK declares `SCL_POWER_PINS: [VPWR, VPB]` and `SCL_GROUND_PINS: [VGND, VNB]`.
+
+#### Corners
+
+A corner name is `<RC>_<process>_<temperature>_<voltage>`, for example
+`nom_ss_100C_1v60` = nominal parasitics, slow-slow process, 100 °C, 1.60 V.
+
+| Field | Values | Meaning |
+| --- | --- | --- |
+| RC | `nom`, `min`, `max` | wire resistance/capacitance corner (OpenRCX rules) |
+| Process | `tt`, `ss`, `ff` | typical, slow, fast transistor models |
+| Temperature | `025C`, `100C`, `n40C` | 25 °C, 100 °C, −40 °C |
+| Voltage | `1v80`, `1v60`, `1v95` | nominal and ±10 % of the 1.8 V core supply |
+
+Temperature and voltage are paired with the process corner rather than swept
+independently: `tt` with 25 °C / 1.80 V, `ss` with 100 °C / 1.60 V, `ff` with −40 °C /
+1.95 V. That gives three PVT points, multiplied by three RC corners =
+**9 corners**, exactly the `STA_CORNERS` list in `config.yaml`. `DEFAULT_CORNER`
+(`nom_tt_025C_1v80`) is the corner used for synthesis and single-corner steps. Setup is
+decided by the slow corner (`ss`, 100 °C, 1.60 V), hold by the fast corner (`ff`, −40 °C,
+1.95 V) — that is why [10.6.3](#1063-estimating-fmax) reports a range rather than one
+frequency.
+
+#### What the flow actually consumes
+
+| PDK artefact | File (under `sky130A/`) | Used by |
+| --- | --- | --- |
+| Technology LEF | `libs.ref/sky130_fd_sc_hd/techlef/*__nom.tlef` | floorplan, placement, routing, STA |
+| Cell LEF | `libs.ref/sky130_fd_sc_hd/lef/sky130_fd_sc_hd.lef` | placement, detailed routing |
+| Liberty | `libs.ref/sky130_fd_sc_hd/lib/*.lib` | Yosys mapping, OpenSTA, CTS, resizer |
+| GDS | `libs.ref/sky130_fd_sc_hd/gds/*.gds` | Magic and KLayout stream-out |
+| CDL, SPICE | `libs.ref/sky130_fd_sc_hd/cdl/`, `spice/` | Netgen LVS, Magic extraction |
+| Magic tech | `libs.tech/magic/sky130A.tech`, `sky130A.magicrc` | Magic DRC, extraction, stream-out |
+| KLayout tech | `libs.tech/klayout/tech/*.lyt`, `*.lyp`, `*.map` | KLayout DRC, XOR, render |
+| Netgen setup | `libs.tech/netgen/sky130A_setup.tcl` | LVS device matching and pin swapping |
+| OpenRCX rules | `libs.tech/openlane/rules.openrcx.sky130A.{nom,min,max}.spef_extractor` | parasitic extraction (SPEF) |
+| Cell blacklists | `libs.tech/openlane/sky130_fd_sc_hd/no_synth.cells`, `drc_exclude.cells` | synthesis and PnR exclusion |
+| Track info | `libs.tech/openlane/sky130_fd_sc_hd/tracks.info` | floorplan routing tracks |
+| Flow defaults | `libs.tech/openlane/config.tcl`, `sky130_fd_sc_hd/config.tcl` | PDN pitch/width, tap distance, CTS buffer list, IO pin layers |
+
+That last row is where the numbers quoted in
+[`config.yaml`](asic/librelane/config.yaml) come from: for example `FP_TAPCELL_DIST: 13`,
+`PDN_VPITCH: 153.6`, `CTS_ROOT_BUFFER: sky130_fd_sc_hd__clkbuf_16`,
+`IO_PIN_H_LAYER: met3`, `GRT_LAYER_ADJUSTMENTS: 0.99,0,0,0,0,0`. Overriding a PDK default
+in the design configuration is allowed and is what `MAX_FANOUT_CONSTRAINT: 6` does.
+
+#### Practical notes
+
+- **Version pinning.** Every `~/.ciel` download lands in its own
+  `versions/<commit>` directory, so upgrading the PDK never silently changes an old run.
+  `SOURCES` records the upstream revisions; LibreLane prints the chosen path in `flow.log`.
+- **Disk and time.** The PDK is ~2 GB, the Nix store ~3 GB; the first run spends a few
+  minutes unpacking, later runs start immediately.
+- **Different process or library.** `-p/--pdk` selects another PDK, but this
+  repository's `config.yaml` is written for sky130A / `sky130_fd_sc_hd`; expect to re-tune
+  the floorplan and PDN variables for any other process.
+- **References.** SkyWater PDK documentation <https://skywater-pdk.readthedocs.io/>,
+  `open_pdks` <https://github.com/RTimothyEdwards/open_pdks>, CIEL
+  <https://github.com/efabless/ciel>.
 
 ## 11. Reference results
 
 Measured on this repository (2 × 2 matrices, 50 MHz target, sky130A `sky130_fd_sc_hd`,
-Classic flow, `FP_CORE_UTIL: 35`, `PL_TARGET_DENSITY: 0.40`):
+Classic flow, `FP_CORE_UTIL: 35`, `PL_TARGET_DENSITY_PCT: 40`):
 
 | Metric | Value |
 | --- | --- |
@@ -584,6 +948,7 @@ Classic flow, `FP_CORE_UTIL: 35`, `PL_TARGET_DENSITY: 0.40`):
 | Core utilisation | 50.8 % |
 | Worst setup slack | +11.11 ns (`max_ss_100C_1v60`) |
 | Worst hold slack | +0.11 ns (`min_ff_n40C_1v95`) |
+| Estimated Fmax | ≈ 112 MHz at the slow corner, ≈ 174 MHz at the fast corner ([10.6.3](#1063-estimating-fmax)) |
 | Clock skew after CTS | ≤ 0.41 ns worst case, 0 setup/hold violations |
 | DRC (Magic + KLayout) | 0 violations |
 | LVS (Netgen) | Circuits match uniquely |
@@ -608,7 +973,7 @@ always trust the `metrics.json` of your own run.
 | `bash: $'\r': command not found` | The shell script has CRLF endings. `.gitattributes` in this repository prevents it; otherwise run `sed -i 's/\r$//' scripts/*.sh`. |
 | Builds crawl or `Input/output error` on `/mnt/d` | Windows-drive I/O through 9p is slow. Copy the repository into the Linux home (`cp -r /mnt/d/... ~/`) and rerun. |
 | Flow stops on the first run while fetching the PDK | It is downloading sky130A into `~/.ciel` (several GB). Re-run; the download resumes. Check free disk space. |
-| `[GPL-0302] Target density ... is too low` | Harmless for a small design; raise `PL_TARGET_DENSITY` (e.g. 0.5) if you want it gone. |
+| `[GPL-0302] Target density ... is too low` | Harmless for a small design; raise `PL_TARGET_DENSITY_PCT` (e.g. 50) if you want it gone. |
 | KLayout does not open | No GUI backend: Windows 10 needs an X server, Windows 11 has WSLg. Alternatively open `final/gds/mpu_top.gds` with the KLayout Windows build. |
 | `Specified license is not valid for this machine` (Quartus) | Install a valid Quartus license, or use Quartus Prime Lite for Cyclone IV. |
 | Testbench hangs instead of finishing | Check `CLK_FREQ`/`BAUD_RATE` consistency between DUT and testbench; the TB computes its bit period from those parameters. |

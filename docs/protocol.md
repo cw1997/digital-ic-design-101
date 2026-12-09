@@ -319,7 +319,7 @@ Notes:
 Character time (seconds): `(1 + UART_DATA_BITS + (UART_PARITY != 0) + UART_STOP_BITS) / BAUD_RATE`.
 
 Frame time (seconds): `(1 + 2E) · char_time` in, `(1 + E) · char_time` out, plus
-the two-cycle compute latency.
+a one-clock reply-start latency (the operator itself adds none).
 
 Because elements are single bits inside a full character, throughput is far
 below the UART line rate: the payload is `E` information bits per `8·E` line
@@ -344,8 +344,8 @@ A device implementation is compatible if it:
 
 - [ ] treats every character's bit 0 as one element and stores exactly `E` of
       them per operand before computing;
-- [ ] delays `data_valid_o` of the operator by exactly one clock and never
-      drops an accepted byte;
+- [ ] never drops an accepted byte (the operator is combinational, so it adds no
+      valid/latency stage);
 - [ ] reports framing/parity errors without changing the byte stream;
 - [ ] emits `SOF_OUT` before any result byte and exactly `E` result bytes after
       it.

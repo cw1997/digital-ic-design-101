@@ -3,6 +3,7 @@
 # -----------------------------------------------------------------------------
 # PDK          : sky130A / sky130_fd_sc_hd
 # Clock        : clock_i, 20 ns (50 MHz), matches the FPGA constraint
+# Tool         : LibreLane 3.0.17, Classic flow, meta.version 2
 # Run          : librelane config.yaml            (inside the LibreLane nix-shell)
 # Fast loop    : librelane config.yaml config.fast.yaml   (skips sign-off steps)
 # Synthesis    : librelane -T Yosys.Synthesis config.yaml (area/syntax in ~7 s)
@@ -11,15 +12,42 @@
 #
 # The flow implements pure RTL only: I/O pads, level shifters and a padframe
 # are out of scope for this teaching project.
+#
+# HOW TO READ THIS FILE ------------------------------------------------------
+#   1. ACTIVE entries (no leading '#') are the settings this design uses.
+#   2. Everything else is a REFERENCE entry in the form
+#          # NAME: <default>   # what it does, units, why you would change it
+#      Uncomment a reference line to override that knob. Reference entries are
+#      deliberately inert: leaving them commented guarantees the flow keeps
+#      running exactly as the README's measured results describe.
+#   3. "[PDK: <value>]" or "PDK-supplied" means the sky130A PDK config.tcl
+#      already supplies that value. Override it only when you need to pin it,
+#      not "just because".
+#   4. Variable names, defaults and units were verified against LibreLane
+#      3.0.17 (librelane/config/flow.py and librelane/steps/*.py). If you update
+#      LibreLane, re-check `librelane --help` for renamed variables first.
 # =============================================================================
-meta:
-  version: 2
-  flow: Classic
 
+# -----------------------------------------------------------------------------
+# 0. Flow selection (read by every step, must come first)
+# -----------------------------------------------------------------------------
+meta:
+  version: 2               # config-schema version; 2 is the only supported value
+  flow: Classic            # the standard RTL-to-GDSII flow used by this project
+                           # (other flows shipped with 3.0.17: Chip,
+                           # VHDLClassic, SynthesizeExploration, Optimizing)
+  # substituting_steps: {}             # map step id -> replacement step id
+  # step: ""                           # run only one step (same as CLI -T/--only)
+  # librelane_version: "3.0.17"        # stamp/report only; does not gate the run
+
+# -----------------------------------------------------------------------------
+# 1. Design and HDL sources
+# -----------------------------------------------------------------------------
 # Must match the module name declared in ../../rtl/mpu_top.sv
 DESIGN_NAME: mpu_top
 
-# dir:: paths are resolved relative to this configuration file.
+# dir:: paths are resolved relative to this configuration file, so the design
+# can be launched from any working directory.
 VERILOG_FILES:
   - dir::../../rtl/mpu_top.sv
   - dir::../../rtl/operator/operator_and.sv
@@ -28,18 +56,534 @@ VERILOG_FILES:
   - dir::../../rtl/uart/uart_rx.sv
   - dir::../../rtl/uart/uart_tx.sv
 
-CLOCK_PORT: clock_i
-CLOCK_PERIOD: 20.0        # 50 MHz, same value as fpga/quartus/mpu.sdc
+# Reference: source-list knobs
+# VERILOG_INCLUDE_DIRS: []          # directories for `include` resolution
+# VERILOG_DEFINES: []               # preprocessor defines, e.g. [USE_POWER_PINS]
+# VERILOG_POWER_DEFINE: USE_POWER_PINS   # default: USE_POWER_PINS; define name
+#                                   # that guards VDD/GND connections in RTL
+# VHDL_FILES: []                    # VHDL sources (VHDLClassic flow only)
+# GHDL_ARGUMENTS: []                # extra flags for the GHDL frontend
+# USE_SLANG: false                  # default: false; route parsing through the
+#                                   # Slang frontend (better SystemVerilog support)
+# SLANG_ARGUMENTS: []               # flags for Slang, e.g. ["--keep-hierarchy"]
+# SYNTH_PARAMETERS: []              # yosys `chparam` overrides, e.g.
+#                                   # ["ROWS=4", "COLS=4"]. Only synthesis sees
+#                                   # these, so the testbench and the SDC must
+#                                   # be updated together or GDS no longer
+#                                   # matches simulation.
+# SYNTH_ELABORATE_ONLY: false       # default: false; skip logic mapping (for
+#                                   # structural netlists that are already mapped)
 
+# -----------------------------------------------------------------------------
+# 2. PDK and standard-cell library
+# -----------------------------------------------------------------------------
 PDK: sky130A
 STD_CELL_LIBRARY: sky130_fd_sc_hd
 
-# Small teaching design: keep utilisation low so routing has plenty of slack.
-FP_CORE_UTIL: 35
-PL_TARGET_DENSITY: 0.40
-MAX_FANOUT_CONSTRAINT: 6
-SYNTH_STRATEGY: "AREA 0"
+# Reference: environment, not configuration files
+# DESIGN_DIR: "."                   # default: directory of this config file
+# PDK_ROOT: "~/.ciel"               # default: from the environment / --pdk-root
+#                                   # (both are CLI/env concepts: pass them with
+#                                   # `--pdk-root` instead of editing this file)
 
-# Equivalence checking is disabled to keep the first run short; enable it once
-# the flow is understood.
-RUN_EQY: false
+# Reference: library views the PDK already declares (PDK default shown)
+# VDD_PIN: VPWR                     # power pin name of every standard cell
+# GND_PIN: VGND                     # ground pin name of every standard cell
+# SCL_POWER_PINS: [VPWR, VPB]       # power pins including the n-well bias
+# SCL_GROUND_PINS: [VGND, VNB]      # ground pins including the p-substrate bias
+# TECH_LEFS: {nom_*: ..., min_*: ..., max_*: ...}   # technology LEF per corner
+# LIB: {"*_tt_025C_1v80": [...], ...}               # liberty file per corner
+# CELL_CDLS: [sky130_fd_sc_hd.cdl]  # CDL view, used by Netgen LVS
+# DEFAULT_CORNER: nom_tt_025C_1v80  # corner used when none is named explicitly
+# STA_CORNERS: [nom_tt_025C_1v80, nom_ss_100C_1v60, nom_ff_n40C_1v95,
+#               min_tt_025C_1v80, min_ss_100C_1v60, min_ff_n40C_1v95,
+#               max_tt_025C_1v80, max_ss_100C_1v60, max_ff_n40C_1v95]
+#                                   # 3 process x 3 RC corners: the "multi-corner"
+#                                   # half of MCSTA. Drop min_*/max_* to trade
+#                                   # runtime for less pessimistic review.
+# PRIMARY_GDSII_STREAMOUT_TOOL: magic   # GDS that goes to the foundry; KLayout
+#                                   # is kept as the independent XOR cross-check
+# PLACE_SITE: unithd                # placement grid site from the tech LEF
+# RT_MIN_LAYER: met1               # lowest routing layer
+# RT_MAX_LAYER: met5               # highest routing layer
+# FILL_CELLS: [sky130_fd_sc_hd__fill_2, sky130_fd_sc_hd__fill_1]
+# DECAP_CELLS: [sky130_fd_sc_hd__decap_3]
+# TRISTATE_CELLS: ["sky130_fd_sc_hd__ebuf*"]
+# WELLTAP_CELL: sky130_fd_sc_hd__tapvpwrvgnd_1   # tap cell for the n-well ties
+# ENDCAP_CELL: sky130_fd_sc_hd__decap_3          # cell terminating each row
+# DIODE_CELL: sky130_fd_sc_hd__diode_2/DIODE     # antenna-fix diode
+# SYNTH_DRIVING_CELL: sky130_fd_sc_hd__inv_2/Y   # drives top-level inputs in STA
+# SYNTH_CLK_DRIVING_CELL: null                   # clock input driver; falls
+#                                   # back to SYNTH_DRIVING_CELL when null
+# SYNTH_TIEHI_CELL: sky130_fd_sc_hd__conb_1/HI
+# SYNTH_TIELO_CELL: sky130_fd_sc_hd__conb_1/LO
+# SYNTH_BUFFER_CELL: sky130_fd_sc_hd__buf_2/A/X  # {cell}/{in}/{out}
+# CELL_PAD_EXCLUDE: ["*__tap*", "*__decap*", "*__fill*"]
+# EXTRA_EXCLUDED_CELLS: []          # cells banned from synth *and* PnR
+# MACROS: {}                        # pre-hardened macro objects (none here)
+# EXTRA_LEFS / EXTRA_GDS / EXTRA_VERILOG_MODELS / EXTRA_SPICE_MODELS / EXTRA_CDLS: []
+#                                   # file lists for macros, pads or black boxes
+# PAD_*:                            # padframe variables (PAD_LIBS, PAD_CORNER,
+#                                   # PAD_FILLERS, PAD_SITE_NAME, ...). Unused:
+#                                   # this teaching design has no padring.
+
+# -----------------------------------------------------------------------------
+# 3. Clock and timing constraints (become the generated SDC)
+# -----------------------------------------------------------------------------
+CLOCK_PORT: clock_i
+CLOCK_PERIOD: 20.0        # ns; 50 MHz, same value as fpga/quartus/mpu.sdc
+
+# Constraints pinned explicitly so the numbers in README stay reproducible even
+# if the PDK defaults are revised. Values equal the sky130A defaults today.
+CLOCK_UNCERTAINTY_CONSTRAINT: 0.25   # ns; clock jitter/skew allowance
+CLOCK_TRANSITION_CONSTRAINT: 0.15    # ns; clock slew target
+MAX_TRANSITION_CONSTRAINT: 0.75      # ns; max slew on any net
+MAX_CAPACITANCE_CONSTRAINT: 0.2      # pF; max load per driver
+MAX_FANOUT_CONSTRAINT: 6             # cells; tighter than the PDK default of 10
+                                     # so the router has an easier time
+
+# Reference: more timing knobs
+# CLOCK_NET: clock_i                # net to root the clock tree on; defaults to
+#                                   # CLOCK_PORT when unset
+# OUTPUT_CAP_LOAD: 33.442           # fF; capacitive load assumed on outputs
+# IO_DELAY_CONSTRAINT: 20           # % of the clock period used as I/O delay
+# TIME_DERATING_CONSTRAINT: 5       # %; on-chip/off-chip derating factor
+# DEFAULT_MAX_TRAN: null            # ns; default max transition for synth + CTS
+# PNR_SDC_FILE: null               # custom SDC for all implementation steps
+# SIGNOFF_SDC_FILE: null           # custom SDC for post-layout STA sign-off
+# RCX_SDC_FILE: null               # custom SDC for RCX-based STA
+#                                   # (all three fall back to a generated SDC
+#                                   # built from CLOCK_PORT/CLOCK_PERIOD above)
+
+# -----------------------------------------------------------------------------
+# 4. Synthesis (Yosys)
+# -----------------------------------------------------------------------------
+SYNTH_STRATEGY: "AREA 0"           # abc script preset: "AREA 0..3", "DELAY 0..4".
+                                   # AREA 0 is the smallest area for this design;
+                                   # DELAY 4 buys speed at extra area/runtime.
+SYNTH_HIERARCHY_MODE: flatten       # flatten | deferred_flatten | keep. Flattening
+                                   # gives the placer a single flat netlist and the
+                                   # best QoR; "keep" helps hierarchical debug.
+SYNTH_SHARE_RESOURCES: true         # let yosys merge equivalent mux/adder logic
+SYNTH_SPLITNETS: true              # split buses into single-bit nets (traceable)
+
+# Reference: synthesis knobs (defaults shown)
+# SYNTH_AUTONAME: false            # readable but very long instance names
+# SYNTH_ABC_BUFFERING: false       # abc buffering during mapping
+# SYNTH_SIZING: false              # abc gate sizing instead of buffering
+# SYNTH_ABC_DFF: false             # pass DFFs through abc (may drop clones)
+# SYNTH_ABC_USE_MFS3: false        # experimental SAT remap, better PPA sometimes
+# SYNTH_ABC_AREA_USE_NF: false     # experimental area-mapper replacement
+# SYNTH_ABC_LEGACY_REFACTOR: false # use abc `refactor` instead of `drf -l`
+# SYNTH_ABC_LEGACY_REWRITE: false  # use abc `rewrite` instead of `drw -l`
+# SYNTH_DIRECT_WIRE_BUFFERING: true   # buffer directly connected wires
+# SYNTH_ADDER_TYPE: YOSYS          # YOSYS | FA | RCA | CSA for $add/$sub
+# SYNTH_MUL_BOOTH: false           # run yosys `booth` (multipliers only)
+# SYNTH_TIE_UNDEFINED: low         # tie x/undriven nets low (high | null)
+# SYNTH_CHECKS_ALLOW_TRISTATE: true   # tolerate multi-driver tri-state nets
+# SYNTH_WRITE_NOATTR: true         # strip Verilog attributes from netlists
+# SYNTH_NORMALIZE_SINGLE_BIT_VECTORS: true  # [0:0] vectors become plain wires
+# SYNTH_EXTRA_MAPPING_FILE: null   # extra techmap applied after `synth`
+# SYNTH_CORNER: null               # corner used for synthesis timing
+# SYNTH_LATCH_MAP / SYNTH_TRISTATE_MAP / SYNTH_FA_MAP / SYNTH_RCA_MAP /
+# SYNTH_CSA_MAP: PDK-supplied     # techmap files from the SCL config.tcl
+# SYNTH_CLOCKGATE_MIN_WIDTH: null  # auto clock-gate FF groups of >= N cells
+# SYNTH_CLOCKGATE_POSEDGE_ICG / SYNTH_CLOCKGATE_NEGEDGE_ICG: null
+#                                   # {cell}/{enable}/{clk}/{gated clk}
+# YOSYS_LOG_LEVEL: ALL            # ALL | WARNING | ERROR
+# SYNTH_SHOW: false               # write a graphviz .dot of the netlist
+
+# -----------------------------------------------------------------------------
+# 5. Floorplan (die/core size, margins, IO pins)
+# -----------------------------------------------------------------------------
+FP_SIZING: relative        # relative: die derived from cell area + util;
+                           # absolute: die from DIE_AREA (see recipe at the end)
+FP_CORE_UTIL: 35           # %; low utilisation, because a teaching design cares
+                           # more about clean routing than about area
+FP_ASPECT_RATIO: 1         # core height/width; 1 keeps the die square
+
+# Reference: floorplan knobs (defaults shown)
+# BOTTOM_MARGIN_MULT: 4           # core margin from the bottom, in site heights
+# TOP_MARGIN_MULT: 4              # core margin from the top, in site heights
+# LEFT_MARGIN_MULT: 12            # core margin from the left, in site widths
+# RIGHT_MARGIN_MULT: 12           # core margin from the right, in site widths
+# DIE_AREA: null                  # [x0, y0, x1, y1] in um; requires FP_SIZING:
+#                                 # absolute and must be paired with CORE_AREA
+# CORE_AREA: null                 # [x0, y0, x1, y1] in um; die minus margins
+# FP_TAPCELL_DIST: 13             # um between welltap columns [PDK: 13]
+# FP_PRUNE_THRESHOLD: null        # drop rows narrower than this (avoids islets)
+# FP_OBSTRUCTIONS: []             # hard blockages [llx, lly, urx, ury] in um;
+#                                 # no placement site is ever created here
+# PL_SOFT_OBSTRUCTIONS: []        # soft blockages: placer avoids, CTS may not
+# FP_TRACKS_INFO: null            # classic OpenROAD .tracks file override
+# FP_FLIP_SITES: []               # flip named sites vertically (mixed-height)
+# EXTRA_SITES: []                 # extra sites to build rows for
+# FP_TEMPLATE_MATCH_MODE: strict  # DEF-template pin matching: strict|permissive
+# FP_TEMPLATE_COPY_POWER_PINS: false  # copy power pins from the DEF template
+# FP_MACRO_HORIZONTAL_HALO: 10    # um of keep-out on each side of a macro
+# FP_MACRO_VERTICAL_HALO: 10      # um of keep-out above/below a macro
+
+# I/O pin placement: pins are spread automatically around the core edge.
+# Set IO_PIN_ORDER_CFG to a .cfg file when the pin order has to match a board
+# or a padring (that file takes over from the automatic placer).
+# IO_PIN_ORDER_CFG: dir::pin_order.cfg
+# Reference: IO pin geometry (PDK defaults in brackets)
+# IO_PIN_H_LAYER: met3           # metal for east/west (horizontal) pins [met3]
+# IO_PIN_V_LAYER: met2           # metal for north/south (vertical) pins  [met2]
+# IO_PIN_H_THICKNESS_MULT: 2      # pin thickness = 2 x layer min width
+# IO_PIN_V_THICKNESS_MULT: 2
+# IO_PIN_H_EXTENSION: 0           # um the pin sticks out of the die edge
+# IO_PIN_V_EXTENSION: 0
+# IO_PIN_H_LENGTH: null           # pin length; auto from min-area rules
+# IO_PIN_V_LENGTH: null
+# ERRORS_ON_UNMATCHED_IO: unmatched_design  # none | unmatched_design |
+#                                 # unmatched_config | both
+
+# -----------------------------------------------------------------------------
+# 6. Placement (global + detailed)
+# -----------------------------------------------------------------------------
+PL_TARGET_DENSITY_PCT: 40  # %; 40 % target density. (LibreLane <= 2.x called
+                           # this PL_TARGET_DENSITY and expected 0.40; 3.x takes
+                           # a percentage and converts the old key for you.)
+
+# Reference: placement knobs (defaults shown)
+# PL_ROUTABILITY_DRIVEN: true     # let the placer optimise for routability
+# PL_TIMING_DRIVEN: false         # timing-driven global placement (slower)
+# PL_SKIP_INITIAL_PLACEMENT: false
+# PL_WIRE_LENGTH_COEF: 0.25       # initial wirelength weight; lower = shorter
+# PL_OPTIMIZE_MIRRORING: true     # mirror cells during detailed placement
+# PL_MAX_DISPLACEMENT_X: 500      # um an instance may move in detailed placement
+# PL_MAX_DISPLACEMENT_Y: 100
+# GPL_CELL_PADDING: 0             # sites of padding around cells [PDK: 0]
+# DPL_CELL_PADDING: 0             # must be <= global-placement padding
+# PL_MIN_PHI_COEFFICIENT: null    # lower bound on GPL mu_k (if GPL diverges)
+# PL_MAX_PHI_COEFFICIENT: null    # upper bound on GPL mu_k
+# PL_KEEP_RESIZE_BELOW_OVERFLOW: null  # keep resizer edits once overflow < X
+# RSZ_DONT_TOUCH_RX: "$^"         # regex of nets/instances the resizer ignores
+# RSZ_DONT_TOUCH_LIST: []         # explicit don't-touch list
+# MANUAL_GLOBAL_PLACEMENTS: {}    # instance -> [x, y] pre-placement hints
+
+# -----------------------------------------------------------------------------
+# 7. Clock tree synthesis (OpenROAD CTS)
+# -----------------------------------------------------------------------------
+# Defaults are already right for a design this small: one root buffer, an H-tree,
+# no wire-length cap. Explicit values only matter when skew or power is critical.
+# Reference: CTS knobs (defaults / PDK values shown)
+# CTS_ROOT_BUFFER: sky130_fd_sc_hd__clkbuf_16      # buffer at the tree root
+# CTS_CLK_BUFFERS: [sky130_fd_sc_hd__clkbuf_8, sky130_fd_sc_hd__clkbuf_4,
+#                   sky130_fd_sc_hd__clkbuf_2]     # allowed tree buffers
+# CTS_SINK_CLUSTERING_ENABLE: true    # pre-cluster sinks before building H-tree
+# CTS_SINK_CLUSTERING_SIZE: null      # max sinks per cluster (auto when null)
+# CTS_SINK_CLUSTERING_MAX_DIAMETER: null
+# CTS_MACRO_CLUSTERING_SIZE: null
+# CTS_MACRO_CLUSTERING_MAX_DIAMETER: null
+# CTS_BALANCE_LEVELS: null            # equalise depth across non-FF cells
+# CTS_CLK_MAX_WIRE_LENGTH: 0          # um; 0 = no limit
+# CTS_DISTANCE_BETWEEN_BUFFERS: 0     # um; 0 = no forced spacing
+# CTS_APPLY_NDR: half                 # 2x spacing NDR: none|root_only|half|full
+# CTS_MAX_CAP: 1.53169                # pF cap limit used for characterisation
+# CTS_MAX_SLEW: null                  # ns slew limit (from liberty when null)
+# CTS_SINK_BUFFER_MAX_CAP_DERATE_PCT: null   # 100 = no derating
+# CTS_DELAY_BUFFER_DERATE_PCT: null
+# CTS_OBSTRUCTION_AWARE: null         # keep clock buffers off blockages
+# CTS_DISABLE_POST_PROCESSING: false  # skip outlier-sink cleanup
+# CTS_CORNERS: null                   # per-step override of PNR_CORNERS
+
+# -----------------------------------------------------------------------------
+# 8. Power distribution network (PDN)
+# -----------------------------------------------------------------------------
+# Nothing to set: the sky130A PDK already defines rails on met1, straps on
+# met4/met5 and the pitch/width/offset numbers used below. Override only if you
+# need a different grid (see the reference block).
+# Reference: PDN knobs (PDK defaults shown)
+# PDN_ENABLE_RAILS: true          # met1 rails along every standard-cell row
+# PDN_MULTILAYER: true            # false = lower layer only (macro hardening)
+# PDN_VERTICAL_LAYER: met4        # vertical strap layer
+# PDN_HORIZONTAL_LAYER: met5      # horizontal strap layer
+# PDN_VWIDTH: 1.6                 # um strap width (vertical)
+# PDN_HWIDTH: 1.6                 # um strap width (horizontal)
+# PDN_VSPACING: 1.7               # um intra-pair spacing (vertical)
+# PDN_HSPACING: 1.7               # um intra-pair spacing (horizontal)
+# PDN_VPITCH: 153.6               # um distance between vertical strap pairs
+# PDN_HPITCH: 153.18              # um distance between horizontal strap pairs
+# PDN_VOFFSET: 16.32              # um first-strap offset from the core edge
+# PDN_HOFFSET: 16.65
+# PDN_RAIL_LAYER: met1            # layer carrying the row rails
+# PDN_RAIL_WIDTH: 0.48            # um rail width
+# PDN_RAIL_OFFSET: 0              # um rail offset inside the row
+# PDN_SKIPTRIM: false             # skip metal-stub trimming
+# PDN_EXTEND_TO: core_ring        # how far straps run (core_ring | boundary)
+# PDN_ENABLE_PINS: true           # promote straps to block pins
+# PDN_CORE_RING: false            # ring around the core (needed only with pads)
+# PDN_CORE_RING_VWIDTH/HWIDTH: 1.6
+# PDN_CORE_RING_VSPACING/HSPACING: 1.7
+# PDN_CORE_RING_VOFFSET/HOFFSET: 6
+# PDN_CORE_RING_CONNECT_TO_PADS: false
+# PDN_CORE_RING_ALLOW_OUT_OF_DIE: true
+# PDN_CORE_HORIZONTAL_LAYER / PDN_CORE_VERTICAL_LAYER: null  # fall back to above
+# PDN_HORIZONTAL_HALO: 10         # um keep-out around macros
+# PDN_VERTICAL_HALO: 10
+# PDN_CONNECT_MACROS_TO_GRID: true
+# PDN_MACRO_CONNECTIONS: []       # "<inst rx> <vdd net> <gnd net> <vdd pin> <gnd pin>"
+# PDN_ENABLE_GLOBAL_CONNECTIONS: true
+# PDN_CFG: null                   # fully custom pdngen config file
+# PDN_OBSTRUCTIONS: []            # [layer, llx, lly, urx, ury] before PDN
+# VDD_NETS / GND_NETS: PDK-derived # nets the grid is built on
+#                                   # (VPWR/VGND from VDD_PIN/GND_PIN here)
+
+# -----------------------------------------------------------------------------
+# 9. Routing (global + detailed)
+# -----------------------------------------------------------------------------
+# Reference: routing knobs (defaults / PDK values shown)
+# GRT_ADJUSTMENT: 0.3             # 0..1 global-routing capacity derate
+# GRT_LAYER_ADJUSTMENTS: "0.99,0,0,0,0,0"   # per-layer derate [PDK]
+# GRT_OVERFLOW_ITERS: 50          # max iterations chasing the overflow target
+# GRT_ALLOW_CONGESTION: false     # allow congested routing (never for sign-off)
+# GRT_MACRO_EXTENSION: 0          # GCells of blockage added around macros
+# GRT_ANTENNA_REPAIR_ITERS: 3     # iterations of global antenna repair
+# GRT_ANTENNA_REPAIR_MARGIN: 10   # % over-fix margin for antenna repair
+# GRT_ANTENNA_REPAIR_JUMPER_ONLY: false   # repair with jumpers only
+# GRT_ANTENNA_REPAIR_DIODE_ONLY: false    # repair with diodes only
+# DRT_THREADS: null               # null = one thread per core
+# DRT_OPT_ITERS: 64               # TritonRoute optimisation iterations
+# DRT_ANTENNA_REPAIR_ITERS: 3     # detailed-routing antenna repair iterations
+# DRT_ANTENNA_REPAIR_MARGIN: 10
+# DRT_SAVE_SNAPSHOTS: false       # per-iteration ODB dump (debug, disk-heavy)
+# DRT_SAVE_DRC_REPORT_ITERS: null # write a DRC report every N iterations
+# RT_CLOCK_MIN_LAYER: met3        # lowest layer allowed for the clock net
+# RT_CLOCK_MAX_LAYER: met5        # highest layer allowed for the clock net
+# NON_DEFAULT_RULES: {}           # custom width/spacing/via rules
+# DRT_ASSIGN_NDR: {}              # net regex -> non-default rule name
+# ROUTING_OBSTRUCTIONS: []        # [layer, llx, lly, urx, ury] after placement
+
+# -----------------------------------------------------------------------------
+# 10. Resizer and design repair (timing / slew / cap fixing)
+# -----------------------------------------------------------------------------
+# Reference: repair + resizer knobs (defaults shown; the flow runs GPL repair and
+# post-CTS timing repair, and leaves the post-GRT variants switched off)
+# DESIGN_REPAIR_BUFFER_INPUT_PORTS: true    # buffer input ports
+# DESIGN_REPAIR_BUFFER_OUTPUT_PORTS: true   # buffer output ports
+# DESIGN_REPAIR_TIE_FANOUT: true             # repair tie-cell fanout
+# DESIGN_REPAIR_TIE_SEPARATION: false
+# DESIGN_REPAIR_MAX_WIRE_LENGTH: 0           # um; 0 = no wire-length buffering
+# DESIGN_REPAIR_MAX_SLEW_PCT: 20             # % over-fix margin on slew
+# DESIGN_REPAIR_MAX_CAP_PCT: 20              # % over-fix margin on cap
+# DESIGN_REPAIR_REMOVE_BUFFERS: false        # let OpenROAD re-buffer freely
+# GRT_DESIGN_REPAIR_RUN_GRT: true            # re-run GRT around the repair
+# GRT_DESIGN_REPAIR_MAX_WIRE_LENGTH: 0
+# GRT_DESIGN_REPAIR_MAX_SLEW_PCT: 10
+# GRT_DESIGN_REPAIR_MAX_CAP_PCT: 10
+# PL_RESIZER_SETUP_SLACK_MARGIN: 0.05        # ns of over-fix when fixing setup
+# PL_RESIZER_HOLD_SLACK_MARGIN: 0.1          # ns of over-fix when fixing hold
+# PL_RESIZER_SETUP_MAX_BUFFER_PCT: 50        # % of instances insertable
+# PL_RESIZER_HOLD_MAX_BUFFER_PCT: 50
+# PL_RESIZER_ALLOW_SETUP_VIOS: false         # never trade hold for setup
+# PL_RESIZER_SETUP_GATE_CLONING: true        # clone gates to fix setup
+# PL_RESIZER_SETUP_BUFFERING: true           # rebuffer / split loads
+# PL_RESIZER_SETUP_BUFFER_REMOVAL: true
+# PL_RESIZER_SETUP_REPAIR_TNS_PCT: null      # % of failing endpoints to fix
+# PL_RESIZER_SETUP_MAX_UTIL_PCT: null        # core-area budget for setup fixing
+# PL_RESIZER_HOLD_REPAIR_TNS_PCT: null
+# PL_RESIZER_HOLD_MAX_UTIL_PCT: null
+# PL_RESIZER_FIX_HOLD_FIRST: false           # experimental hold-first ordering
+# GRT_RESIZER_*: same semantics as PL_RESIZER_*, with smaller margins
+#                                 # (hold 0.05 ns, setup 0.025 ns)
+# GRT_RESIZER_RUN_GRT: true                  # re-run GRT after resizing
+# RSZ_CORNERS: null                          # resizer corner override
+
+# -----------------------------------------------------------------------------
+# 11. Static timing analysis
+# -----------------------------------------------------------------------------
+# Reference: STA knobs (defaults shown)
+# PNR_CORNERS: null               # corners used inside PnR; defaults to
+#                                 # STA_CORNERS (all nine sky130A corners)
+# STA_THREADS: null               # null = run one corner per core
+# STA_MAX_VIOLATOR_COUNT: null    # cap on lines in violator_list.rpt
+# SET_RC_VERBOSE: false           # echo every set_rc command (debug)
+# DEDUPLICATE_CORNERS: false      # collapse corners with identical libs+RC
+# SIGNAL_WIRE_RC_LAYERS: [met2]   # layers averaged for estimated signal RC
+# CLOCK_WIRE_RC_LAYERS: [met5]    # layers averaged for estimated clock RC
+# LAYERS_RC: {}                   # custom per-corner per-layer R and C
+# VIAS_R: {}                      # custom per-corner via resistance
+# STA_MACRO_PRIORITIZE_NL: true   # prefer macro netlist+SPEF over liberty
+# STA_EXTRA_CORNER_TCL_FILE: null # extra Tcl sourced in PnR/STA steps
+# TIMING_VIOLATION_CORNERS: ["*tt*"]  # base wildcard list for the timing
+#                                 # checkers (sky130A PDK value); the per-check
+#                                 # lists below override it
+# SETUP_VIOLATION_CORNERS: null   # null = use TIMING_VIOLATION_CORNERS
+# HOLD_VIOLATION_CORNERS: ["*"]   # every corner
+# MAX_CAP_VIOLATION_CORNERS: [""] # "" matches no corner, so the check falls
+#                                 # back to TIMING_VIOLATION_CORNERS
+# MAX_SLEW_VIOLATION_CORNERS: [""]
+# WIRE_LENGTH_THRESHOLD: null     # um; over this a wire-length warning fires
+
+# -----------------------------------------------------------------------------
+# 12. Parasitic extraction (RCX) and SPEF
+# -----------------------------------------------------------------------------
+# Reference: extraction knobs (defaults shown)
+# RUN_SPEF_EXTRACTION: true       # OpenROAD RCX -> SPEF for post-layout STA
+# RCX_MERGE_VIA_WIRE_RES: true    # merge via resistance into wire resistance
+# RCX_RULESETS: PDK-derived       # corner -> OpenRCX rules file
+# RCX_SDC_FILE: null              # separate SDC for RCX-based STA
+# MAGIC_RCX_CTHRESH: 0.1          # fF; capacitance threshold for coupling
+# MAGIC_RCX_DO_CAPACITANCE: true  # extract distributed capacitance
+# MAGIC_RCX_DO_RESISTANCE: true   # extract distributed resistance
+# MAGIC_RCX_EXTRACT_STYLE: "ngspice()"   # lrlc (fast) .. hrhc (slow corner)
+
+# -----------------------------------------------------------------------------
+# 13. Stream-out, LEF, fill, DRC, LVS, XOR (sign-off)
+# -----------------------------------------------------------------------------
+# Defaults already produce GDS from Magic (primary) and KLayout (cross-check),
+# a LEF, fill, Magic DRC, KLayout DRC, XOR and Netgen LVS. Only the knobs that a
+# reader of this repo is likely to touch are listed with their real defaults.
+# Reference: GDS / LEF (defaults shown)
+# MAGIC_DEF_LABELS: false         # read DEF labels into Magic (try disabling
+#                                 # this first if LVS reports mismatches)
+# MAGIC_GDS_MERGE: true           # merge tiles into polygons (smaller GDS)
+# MAGIC_GDS_POLYGON_SUBCELLS: false
+# MAGIC_DEF_NO_BLOCKAGES: true    # ignore DEF blockages when reading
+# MAGIC_INCLUDE_GDS_POINTERS: false
+# MAGIC_LEF_WRITE_USE_GDS: false  # build LEF from GDS instead of abstract views
+# MAGIC_WRITE_FULL_LEF: false     # full shapes vs abstracted LEF
+# MAGIC_WRITE_LEF_PINONLY: false  # only labels become pins
+# MAGIC_ZEROIZE_ORIGIN: false     # shift the layout so its origin is (0, 0)
+# MAGIC_DISABLE_CIF_INFO: true
+# MAGIC_MACRO_STD_CELL_SOURCE: macro
+# MAGIC_CAPTURE_ERRORS: true      # abort on Magic's fatal-error pattern
+# MAGICRC / MAGIC_TECH / MAGIC_PDK_SETUP: PDK-supplied
+# KLAYOUT_CONFLICT_RESOLUTION: RenameCell   # GDS cell-name clash policy
+# Reference: fill / DRC / LVS / XOR (defaults shown)
+# MAGIC_FILLER_SCRIPT / MAGIC_FILLER_OPTIONS: PDK-supplied
+# KLAYOUT_FILLER_SCRIPT / KLAYOUT_FILLER_DEFINES: PDK-supplied
+# MAGIC_DRC_USE_GDS: true         # run Magic DRC on GDS (false = on DEF, faster
+#                                 # but LEF abstraction can hide real errors)
+# MAGIC_GDS_FLATGLOB: null        # flatten by glob to silence false positives
+# MAGIC_DRC_MAGLEFS: []           # abstract LEFs read as black boxes
+# MAGIC_EXT_USE_GDS: false        # SPICE from GDS (true) or DEF/LEF (false)
+# MAGIC_EXT_ABSTRACT: false       # transistor-level (false) or black-box SPICE
+# MAGIC_EXT_ABSTRACT_CELLS: []    # cells black-boxed during extraction
+# MAGIC_EXT_UNIQUE: all           # `extract unique` mode: all | none
+# MAGIC_EXT_SHORT_RESISTOR: false # add resistors on shorts (LVS workaround)
+# MAGIC_FEEDBACK_CONVERSION_THRESHOLD: 10000
+# NETGEN_SETUP: PDK-supplied      # Netgen LVS setup Tcl
+# LVS_INCLUDE_MARCO_NETLISTS: false   # (sic: upstream spelling) include macros
+# LVS_FLATTEN_CELLS: []           # cells flattened before comparison
+# LVS_IGNORE_CELLS: []            # cells ignored during comparison
+# KLAYOUT_XOR_THREADS: null       # null = one thread per core
+# KLAYOUT_XOR_IGNORE_LAYERS: ["81/14"]   # PDK: ignore the fill/blockage layer
+# KLAYOUT_XOR_TILE_SIZE: null     # tile size used to parallelise the XOR
+# IGNORE_DISCONNECTED_MODULES: [] # modules exempt from the disconnected check
+# HEURISTIC_ANTENNA_THRESHOLD: null   # um; heuristic diode-insertion threshold
+# DIODE_ON_PORTS: none            # none | in | out | inout: always diode I/Os
+# DIODE_PADDING: null             # extra width around diode cells
+# INSERT_ECO_BUFFERS: []          # manual ECO buffers
+# INSERT_ECO_DIODES: []           # manual ECO diodes
+# VSRC_LOC_FILES: {}              # power/ground source locations for IR drop
+# KLAYOUT_DRC_RUNSET / KLAYOUT_DRC_DEFINES: PDK-supplied
+# KLAYOUT_LVS_SCRIPT / KLAYOUT_LVS_OPTIONS: PDK-supplied (alternate LVS)
+# KLAYOUT_DENSITY_RUNSET / KLAYOUT_ANTENNA_RUNSET / KLAYOUT_SEALRING_SCRIPT:
+#                                 # PDK-supplied, used only by flows that run
+#                                 # density/antenna/sealring steps
+
+# -----------------------------------------------------------------------------
+# 14. Which steps run (gates for the whole Classic flow)
+# -----------------------------------------------------------------------------
+RUN_EQY: false             # formal equivalence checking is skipped to keep the
+                           # first run short; flip to true once the flow and the
+                           # generated netlist are understood.
+
+# Reference: step gates and their defaults. Names ending in _REPAIR /
+# _RESIZER_TIMING / _DESIGN_REPAIR / _DIODE_INSERTION are the experimental ones.
+# RUN_LINTER: true                # Verilator lint + lint checkers
+# RUN_TAP_ENDCAP_INSERTION: true  # welltap + endcap cells
+# RUN_POST_GPL_DESIGN_REPAIR: true
+# RUN_POST_GRT_DESIGN_REPAIR: false   # experimental, can be slow
+# RUN_CTS: true                   # clock tree synthesis
+# RUN_POST_CTS_RESIZER_TIMING: true
+# RUN_POST_GRT_RESIZER_TIMING: false  # experimental, can be slow
+# RUN_HEURISTIC_DIODE_INSERTION: false
+# RUN_ANTENNA_REPAIR: true        # OpenROAD antenna repair
+# RUN_DRT: true                   # detailed routing (false = stop after GRT)
+# RUN_FILL_INSERTION: true
+# RUN_MCSTA: true                 # multi-corner post-PnR STA
+# RUN_SPEF_EXTRACTION: true       # RCX -> SPEF
+# RUN_IRDROP_REPORT: true
+# RUN_MAGIC_STREAMOUT: true       # primary GDSII
+# RUN_KLAYOUT_STREAMOUT: true     # second GDSII, for the XOR
+# RUN_MAGIC_WRITE_LEF: true
+# RUN_MAGIC_DRC: true
+# RUN_KLAYOUT_DRC: true
+# RUN_KLAYOUT_XOR: true           # Magic-vs-KLayout geometry diff
+# RUN_LVS: true                   # Netgen LVS
+# RUN_EQY: false                  # Yosys EQY formal equivalence (set above)
+
+# -----------------------------------------------------------------------------
+# 15. Error policy (turn a check into a warning, or the other way round)
+# -----------------------------------------------------------------------------
+# Every ERROR_ON_* below defaults to true, i.e. the flow stops at the end of the
+# run if that check fails. Set one to false only to finish a diagnostic run.
+# Reference: error gates (all default true unless noted)
+# ERROR_ON_LINTER_ERRORS: true
+# ERROR_ON_LINTER_WARNINGS: false     # warnings are tolerated by default
+# ERROR_ON_LINTER_TIMING_CONSTRUCTS: true   # #delay / negedge in RTL
+# ERROR_ON_UNMAPPED_CELLS: true
+# ERROR_ON_SYNTH_CHECKS: true         # combinational loops, undriven wires
+# ERROR_ON_NL_ASSIGN_STATEMENTS: true
+# ERROR_ON_PDN_VIOLATIONS: true
+# ERROR_ON_DISCONNECTED_PINS: true
+# ERROR_ON_LONG_WIRE: true
+# ERROR_ON_TR_DRC: true
+# ERROR_ON_MAGIC_DRC: true
+# ERROR_ON_KLAYOUT_DRC: true
+# ERROR_ON_KLAYOUT_DENSITY: true
+# ERROR_ON_KLAYOUT_ANTENNA: true
+# ERROR_ON_ILLEGAL_OVERLAPS: true     # illegal overlaps -> possible shorts
+# ERROR_ON_XOR_ERROR: true
+# ERROR_ON_LVS_ERROR: true
+
+# -----------------------------------------------------------------------------
+# 16. Linting (Verilator) and layout rendering
+# -----------------------------------------------------------------------------
+# Reference: lint knobs (defaults shown)
+# LINTER_INCLUDE_PDK_MODELS: false    # lint against the PDK cell models too
+# LINTER_RELATIVE_INCLUDES: true      # resolve includes relative to the file
+# LINTER_ERROR_ON_LATCH: true         # inferred latch = error
+# LINTER_ERROR_ON_MULTIDRIVEN: true   # multi-driven net = error
+# LINTER_DEFINES: []                  # overrides VERILOG_DEFINES for lint only
+# LINTER_DISABLE_WARNINGS: [DECLFILENAME, EOFNEWLINE]
+# LINTER_DISABLE_WARNINGS_BLACKBOX: [UNDRIVEN, UNUSEDSIGNAL]
+# LINTER_VLT: null                    # Verilator .vlt config file
+# Reference: KLayout PNG (runs/.../final/render) knobs
+# KLAYOUT_RENDER_RESOLUTION: 1000     # image width in pixels
+# KLAYOUT_RENDER_OVERSAMPLING: 0      # 0 = off, 1..3 = supersampling
+# KLAYOUT_RENDER_BACKGROUND_COLOR: white
+# KLAYOUT_RENDER_GRID_VISBLE: false   # (sic: upstream spelling)
+# KLAYOUT_RENDER_SHOW_RULER: false
+# KLAYOUT_RENDER_TEXT_VISIBLE: false
+# KLAYOUT_TECH / KLAYOUT_PROPERTIES / KLAYOUT_DEF_LAYER_MAP: PDK-supplied
+# KLAYOUT_EDITOR_MODE: false          # GUI in viewer (false) or editor mode
+# KLAYOUT_GUI_USE_GDS: true           # open GDS (true) or DEF (false) in the GUI
+# MAGIC_GUI_USE_GDS: true
+
+# =============================================================================
+# Common recipes (copy, uncomment, rerun)
+# -----------------------------------------------------------------------------
+# A. Fixed die, e.g. to reserve room for a future padring:
+#      FP_SIZING: absolute
+#      DIE_AREA:  [0, 0, 800, 800]
+#      CORE_AREA: [20, 20, 780, 780]
+#
+# B. A larger matrix, e.g. 4x4 (also update the testbench and the frame length):
+#      SYNTH_PARAMETERS: ["ROWS=4", "COLS=4"]
+#
+# C. Deterministic pin order (USB/UART header on a board):
+#      IO_PIN_ORDER_CFG: dir::pin_order.cfg
+#
+# D. Trade area for speed, e.g. when closed timing is more important than PPA
+#    (see README 10.5 for the measured runs):
+#      SYNTH_STRATEGY: "DELAY 4"
+#      PL_TARGET_DENSITY_PCT: 45
+#
+# E. Diagnose a failing check without aborting the run:
+#      ERROR_ON_LVS_ERROR: false      # or the specific check that failed
+# =============================================================================
