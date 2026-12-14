@@ -278,19 +278,19 @@ YOSYS_LOG_LEVEL: "WARNING"                                              # Yosys 
 # Floorplan, macro placement, and boundary pins
 # -----------------------------------------------------------------------------
 
-FP_SIZING: "absolute"                                                   # Use explicit die and core geometry (absolute) or estimate the core size from cell area (relative). [type: absolute | relative (default: "relative"); steps: OpenROAD.Floorplan]
-DIE_AREA:                                                               # Die rectangle [x_min, y_min, x_max, y_max], including pad-ring space. [type: tuple[Decimal, Decimal, Decimal, Decimal] | null (units: µm, default: null); steps: Common, Magic.StreamOut]
-  - 0
-  - 0
-  - 900
-  - 900
-CORE_AREA:                                                              # Core rectangle [x_min, y_min, x_max, y_max] inside DIE_AREA. [type: tuple[Decimal, Decimal, Decimal, Decimal] | null (units: µm, default: null); steps: OpenROAD.Floorplan]
-  - 250
-  - 250
-  - 650
-  - 650
-FP_CORE_UTIL: 35                                                        # Core utilization percentage. [type: Decimal (units: %, default: 50); steps: OpenROAD.Floorplan, OpenROAD.GlobalPlacement, OpenROAD.GlobalPlacementSkipIO]
-FP_ASPECT_RATIO: 1                                                      # Core aspect ratio (height / width). [type: Decimal (default: 1); steps: OpenROAD.Floorplan]
+# FP_SIZING: "absolute"                                                 # Use explicit die and core geometry (absolute) or estimate the core size from cell area (relative). [type: absolute | relative (default: "relative"); steps: OpenROAD.Floorplan]
+# DIE_AREA:                                                             # Die rectangle [x_min, y_min, x_max, y_max], including pad-ring space. [type: tuple[Decimal, Decimal, Decimal, Decimal] | null (units: µm, default: null); steps: Common, Magic.StreamOut]
+#   - 0
+#   - 0
+#   - 900
+#   - 900
+# CORE_AREA:                                                            # Core rectangle [x_min, y_min, x_max, y_max] inside DIE_AREA. [type: tuple[Decimal, Decimal, Decimal, Decimal] | null (units: µm, default: null); steps: OpenROAD.Floorplan]
+#   - 250
+#   - 250
+#   - 650
+#   - 650
+# FP_CORE_UTIL: 35                                                      # Core utilization percentage. [type: Decimal (units: %, default: 50); steps: OpenROAD.Floorplan, OpenROAD.GlobalPlacement, OpenROAD.GlobalPlacementSkipIO]
+# FP_ASPECT_RATIO: 1                                                    # Core aspect ratio (height / width). [type: Decimal (default: 1); steps: OpenROAD.Floorplan]
 # BOTTOM_MARGIN_MULT: 4                                                 # The core margin, in multiples of site heights, from the bottom boundary. If `DIE_AREA` and `CORE_AREA` are set, this variable has no effect. [type: Decimal (default: 4); steps: OpenROAD.Floorplan]
 # TOP_MARGIN_MULT: 4                                                    # The core margin, in multiples of site heights, from the top boundary. If `DIE_AREA` and `CORE_AREA` are set, this variable has no effect. [type: Decimal (default: 4); steps: OpenROAD.Floorplan]
 # LEFT_MARGIN_MULT: 12                                                  # Core margin from the left boundary, in multiples of site widths. Ignored when both `DIE_AREA` and `CORE_AREA` are set. [type: Decimal (default: 12); steps: OpenROAD.Floorplan]
