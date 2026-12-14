@@ -1,21 +1,25 @@
 # Digital IC Design 101 — UART Matrix-Product Accelerator
 
 A small, fully self-contained SystemVerilog project that walks the complete digital
-design flow on one piece of RTL: **verification → FPGA prototyping → GDSII**.
+design flow on one piece of RTL: **verification → FPGA prototyping → full-chip GDSII**.
+The ASIC path now uses LibreLane's **Chip flow**: the MPU core is wrapped in a sky130A
+pad ring with dedicated supply pads, then sealed, routed and streamed out as a die.
 
 The chip receives two 1-bit matrices over a UART link, computes their element-wise
 (Hadamard) product, and streams the result back to the host. Nothing is hidden behind
 generators or vendor IP: every line of RTL is hand-written and small enough to read in
 an evening.
 
-**English** | [繁體中文](README.zh-Hant.md)
+**English** | [Traditional Chinese](README.zh-Hant.md)
 
 | Check | Result |
 | --- | --- |
-| Simulation (Icarus Verilog 12, 4 testbenches) | 4/4 pass, 0 failures |
+| Simulation (Icarus Verilog 12, 5 testbenches) | 5/5 pass, 0 failures |
 | Lint (Verilator 5.x) | No errors, no warnings |
-| sky130A sign-off (LibreLane) | DRC 0, LVS "Circuits match uniquely", antenna 0 |
-| Timing @ 50 MHz, sky130_fd_sc_hd | Worst setup slack +11.11 ns, worst hold +0.11 ns |
+| sky130A Chip flow (LibreLane 3.0.17) | Full chip GDS generated, 83 steps, RCX/STA complete |
+| Pad-ring sign-off | Known PDK pad-deck issues: Magic/KLayout DRC and LVS reports are kept but not clean (see [11](#11-reference-results)) |
+| Core-only Classic flow (legacy) | DRC 0, LVS "Circuits match uniquely", antenna 0 |
+| Timing @ 50 MHz, sky130_fd_sc_hd | Chip setup +10.99 ns / hold +0.10 ns; Classic setup +11.11 ns / hold +0.11 ns |
 
 ---
 
@@ -30,7 +34,7 @@ an evening.
 7. [Parameters](#7-parameters)
 8. [Architecture](#8-architecture)
 9. [FPGA flow (Quartus)](#9-fpga-flow-quartus)
-10. [ASIC flow: from RTL to GDSII with LibreLane](#10-asic-flow-from-rtl-to-gdsii-with-librelane)
+10. [ASIC flow: from RTL to full-chip GDSII with LibreLane](#10-asic-flow-from-rtl-to-full-chip-gdsii-with-librelane)
 11. [Reference results](#11-reference-results)
 12. [Troubleshooting](#12-troubleshooting)
 13. [Learning path](#13-learning-path)
@@ -41,8 +45,8 @@ an evening.
 ## 1. What the design does
 
 ```text
-Host ──UART──► uart_rx ──► frame FSM ──► matrix A/B buffers ──► operator_and ──► uart_tx ──UART──► Host
-                                                                   C = A & B
+Pad ──► chip_top ──► uart_rx ──► frame FSM ──► matrix A/B buffers ──► operator_and ──► uart_tx ──► Pad
+        (I/O ring)                                       C = A & B
 ```
 
 1. The host sends a frame starting with a start-of-frame byte `0xA5`, followed by
@@ -63,30 +67,35 @@ both the FPGA and the ASIC flow**.
 
 | Stage | Skills exercised | Where |
 | --- | --- | --- |
-| RTL design | Parameterised packed 2-D arrays, `generate` loops, FSMs, valid/ready handshakes, CDC-safe synchronisers | `rtl/` (design top: `rtl/mpu_top.sv`) |
-| Verification | Self-checking testbenches, bit-banged UART stimulus, golden models, protocol monitors | `tb/` |
+| RTL design | Parameterised packed 2-D arrays, `generate` loops, FSMs, valid/ready handshakes, CDC-safe synchronisers | `rtl/` (core: `rtl/mpu_top.sv`, full chip: `rtl/chip_top.sv`) |
+| Verification | Self-checking testbenches, bit-banged UART stimulus, golden models, protocol monitors, pad-level wrapper test | `tb/` |
 | Static checks | Verilator lint, timing-construct checks | `scripts/lint.sh` |
 | FPGA | Synthesis, pin assignment, SDC constraints, board bring-up | `fpga/quartus/` |
-| ASIC | Yosys synthesis, floorplan, placement, CTS, routing, DRC/LVS/STA sign-off, GDSII stream-out | `asic/librelane/` |
+| ASIC | Yosys synthesis, pad ring, floorplan, placement, CTS, routing, RCX/STA, GDSII stream-out and sign-off reports | `asic/librelane/` |
 
 ## 3. Repository layout
 
 ```
 .
 ├── rtl/
-│   ├── mpu_top.sv                # Design top: protocol FSM + datapath (module "mpu_top")
+│   ├── chip_top.sv               # Full-chip top: 8 GPIO pads + 4 supply pads + mpu_top
+│   ├── mpu_top.sv                # Core top: protocol FSM + datapath (module "mpu_top")
 │   ├── operator/operator_and.sv  # Element-wise 1-bit matrix product
 │   ├── operator/operator_shift.sv# Element-wise 1-bit shift (alternative operator)
-│   └── uart/                     # uart_baud.sv, uart_rx.sv, uart_tx.sv
+│   ├── uart/                     # uart_baud.sv, uart_rx.sv, uart_tx.sv
+│   └── pads/sky130_pad_blackbox.sv # Synthesis-only pin list for PDK pad black boxes
 ├── tb/
 │   ├── tb_operator_and.sv        # 2x2 and 3x2 element-wise product
 │   ├── tb_operator_shift.sv      # 2x2 and 3x2 element-wise shift
 │   ├── tb_uart.sv                # 8N1 / 7-odd-2 / 8-even-1 + loopback
-│   └── tb_mpu_top.sv             # Full-chain, bit-banging, golden-model test
+│   ├── tb_mpu_top.sv             # Core full-chain, bit-banging, golden-model test
+│   ├── tb_chip_top.sv            # Same chain through the pad wrapper
+│   └── pdk_io_stubs.sv           # Behavioural stand-ins for pad black boxes
 ├── fpga/quartus/                 # mpu.qpf / mpu.qsf / mpu.sdc
 ├── asic/librelane/
-│   ├── config.yaml               # LibreLane (OpenLane 2 successor) sign-off configuration
-│   └── config.fast.yaml          # Overrides that skip sign-off steps for fast iteration
+│   ├── config.yaml               # LibreLane Chip-flow configuration (full die)
+│   ├── config.example.yaml       # Standalone AREA 0 Chip comparison profile
+│   └── pad_cfg.tcl               # Local padring script with sky130 R180 pad rotations
 ├── scripts/
 │   ├── run_sim.sh                # Run every testbench with Icarus Verilog
 │   ├── lint.sh                   # Verilator lint for RTL and testbenches
@@ -98,23 +107,25 @@ both the FPGA and the ASIC flow**.
 └── README.zh-Hant.md             # Traditional Chinese version of this document
 ```
 
-`mpu_top.sv` sits at the root of `rtl/` on purpose: the design top is the matrix
-processing unit (**MPU**) of the project, it stays next to the leaf modules it
-instantiates, and it keeps the `librelane`/Quartus file lists short and easy to audit.
+`mpu_top.sv` sits at the root of `rtl/` on purpose: it is the matrix processing unit
+(**MPU**) core and stays next to the leaf modules it instantiates. `chip_top.sv` wraps
+that core with sky130A I/O cells for the ASIC Chip flow; Quartus still synthesises
+`mpu_top` directly because FPGA pins do not need physical pad cells.
 
 ## 4. Project at a glance
 
 | Item | Value |
 | --- | --- |
 | HDL | SystemVerilog-2012 (`logic`, `always_ff`, packed arrays, `generate`) |
-| Top module / file | `mpu_top` / `rtl/mpu_top.sv` (matrix processing unit) |
+| Core module / file | `mpu_top` / `rtl/mpu_top.sv` (matrix processing unit) |
+| Full-chip module / file | `chip_top` / `rtl/chip_top.sv` (pad ring + MPU core) |
 | Default matrix | 2 × 2, 1-bit elements |
 | Default UART | 115200 8N1, LSB first, 16× oversampling |
 | Default clock | 50 MHz (`CLOCK_PERIOD = 20 ns`) |
 | Simulators | Icarus Verilog 12 (`-g2012`), Verilator 5.x |
 | FPGA target | Intel Cyclone IV E `EP4CE6E22C8`, Quartus II 13.1+ |
-| ASIC PDK | [sky130A](#107-the-sky130a-pdk), standard cells `sky130_fd_sc_hd` |
-| ASIC flow | LibreLane (Nix), `meta.version: 2`, Classic flow |
+| ASIC PDK | [sky130A](#107-the-sky130a-pdk), standard cells `sky130_fd_sc_hd`, I/O cells `sky130_ef_io` |
+| ASIC flow | LibreLane (Nix), `meta.version: 2`, **Chip flow** (Classic available as a core-only variant) |
 
 ## 5. Quick start: simulate in five minutes
 
@@ -135,6 +146,7 @@ Expected tail of the output:
 [PASS ] tb_operator_shift: ALL TESTS PASSED
 [PASS ] tb_uart: ALL TESTS PASSED
 [PASS ] tb_mpu_top: ALL TESTS PASSED
+[PASS ] tb_chip_top: ALL TESTS PASSED
 All testbenches finished.
 ```
 
@@ -211,7 +223,7 @@ The receiver oversamples the line 16× and samples each field at its centre; the
 transmitter derives its bit tick from the same divider, so both ends of the link can
 never drift apart by rounding differently. Full timing details, handshake rules and the
 FSM state list are in [`docs/protocol.md`](docs/protocol.md)
-([繁體中文](docs/protocol.zh-Hant.md)).
+([Traditional Chinese](docs/protocol.zh-Hant.md)).
 
 ## 7. Parameters
 
@@ -228,7 +240,8 @@ FSM state list are in [`docs/protocol.md`](docs/protocol.md)
 | `operator_and` | `ROWS`, `COLS` | 2, 2 | Matrix dimensions (1-bit elements) |
 | `operator_shift` | `ROWS`, `COLS` | 2, 2 | Matrix dimensions (2-bit results) |
 
-Change the defaults in `rtl/mpu_top.sv`, or instantiate `mpu_top` from a thin wrapper that
+Change the defaults in `rtl/mpu_top.sv` (and pass the same values through `rtl/chip_top.sv`),
+or instantiate `mpu_top` from a thin wrapper that
 overrides the parameters. Keep `CLK_FREQ`/`BAUD_RATE` in sync with
 `fpga/quartus/mpu.sdc` and `asic/librelane/config.yaml` (`CLOCK_PERIOD`).
 
@@ -236,6 +249,7 @@ overrides the parameters. Keep `CLK_FREQ`/`BAUD_RATE` in sync with
 
 | File | Module | Responsibility |
 | --- | --- | --- |
+| `rtl/chip_top.sv` | `chip_top` | Full-chip wrapper: 8 GPIO pads, 4 supply pads, pad-ring bus, MPU core instance |
 | `rtl/mpu_top.sv` | `mpu_top` | Frame FSM, byte packing/unpacking, matrix buffers, handshakes to the UART and the operator |
 | `rtl/uart/uart_baud.sv` | `uart_baud` | `CLK_FREQ / (BAUD_RATE × OVERSAMPLE)` tick generator |
 | `rtl/uart/uart_rx.sv` | `uart_rx` | Two-stage synchroniser, start-bit detection, centre sampling, framing/parity errors |
@@ -287,11 +301,14 @@ compiling; the Lite edition covers Cyclone IV devices.
 The status outputs are handy on a board: `frame_busy_o`, `frame_done_o` (one-cycle
 pulse), `uart_rx_error_o` (latched framing/parity error) and `uart_tx_busy_o`.
 
-## 10. ASIC flow: from RTL to GDSII with LibreLane
+## 10. ASIC flow: from RTL to full-chip GDSII with LibreLane
 
 LibreLane is the open-source successor of OpenLane 2. It drives Yosys, OpenROAD, Magic,
-KLayout, Netgen and friends through a single YAML file and produces a sky130 GDSII plus
-DRC/LVS/STA sign-off reports.
+KLayout, Netgen and friends through a single YAML file. This project selects the **Chip**
+flow (`meta.flow: Chip`), which adds pad-ring generation, seal-ring/filler/density steps
+and a place for I/O terminals around the MPU core. The older **Classic** flow hardens
+only the core and is still available as a comparison by switching `meta.flow` back.
+The Chip run produces a sky130 GDSII for the whole die plus DRC/LVS/STA reports.
 
 - Official documentation: <https://librelane.readthedocs.io/en/latest/>
 - Nix installation guide: <https://librelane.readthedocs.io/en/latest/installation/nix_installation/index.html>
@@ -474,25 +491,43 @@ A successful smoke test ends with `Flow complete.` and leaves a `runs/` director
 
 ### 10.5 Build this project's GDSII
 
+In the LibreLane Nix shell, change to the ASIC configuration directory:
+
 ```bash
-# still inside the nix-shell
-cd /mnt/d/GitHub/cw1997/digital-ic-design-101/asic/librelane    # or ~/digital-ic-design-101/...
-librelane config.yaml
+cd /mnt/d/GitHub/cw1997/digital-ic-design-101/asic/librelane
 ```
 
-The flow prints a step-by-step progress bar. With the PDK cached, a full run on a
-4-core machine takes roughly 1–3 minutes — most of it in global and detailed routing.
-The steps you will see, in order:
+After editing RTL in the workshop, run through Yosys synthesis:
+
+```bash
+librelane --condensed -T Yosys.Synthesis --run-tag synth-demo config.yaml
+```
+
+The gate-level netlist is `runs/synth-demo/final/nl/chip_top.nl.v`. To build the
+full die and generate verification reports, run:
+
+```bash
+librelane --run-tag chip-demo config.yaml
+```
+
+The GDSII is `runs/chip-demo/final/gds/chip_top.gds`.
+[`config.example.yaml`](asic/librelane/config.example.yaml) is a standalone Chip
+configuration that retains the original `AREA 0` synthesis preset for comparison.
+Run `librelane --run-tag chip-area0 config.example.yaml` to build its full die.
+
+The full Chip flow runs these stages:
 
 | Phase | Representative steps | What happens |
 | --- | --- | --- |
-| Lint / checks | `verilator-lint`, `checker-*` | Verilator lint, timing-construct and warning gates |
-| Synthesis | `yosys-synthesis` | RTL → gate-level netlist mapped to `sky130_fd_sc_hd` |
-| Floorplan / PDN | `openroad-floorplan`, `generatepdn` | Die/core sizing, tap cells, power grid |
+| Checks | `checker-*`, `yosys-jsonheader` | Netlist/macro checks (in-flow lint is replaced by `scripts/lint.sh`) |
+| Synthesis | `yosys-synthesis` | `chip_top` → gate-level netlist, pad cells kept as black boxes |
+| Floorplan / PDN | `openroad-floorplan`, `openroad-padring`, `generatepdn` | 900 × 900 µm die, 400 × 400 µm core island, 12 pads, corner/filler cells, power grid |
 | Placement | `globalplacement`, `detailedplacement` | Cell placement, timing-driven repair |
 | CTS | `openroad-cts` | Clock tree synthesis and skew balancing |
 | Routing | `globalrouting`, `detailedrouting` | Signal routing plus antenna repair |
-| Sign-off | `magic-drc`, `klayout-drc`, `netgen-lvs`, `stapostpnr` | DRC, LVS, multi-corner STA, IR drop |
+| Extraction / STA | `openroad-rcx`, `stapostpnr` | SPEF, nine-corner timing and power |
+| Stream-out / finish | `magic-streamout`, `klayout-streamout`, `klayout-sealring`, `klayout-filler`, `klayout-density` | GDSII from both tools; the last three are skipped because the pinned PDK has no scripts |
+| Sign-off | `magic-drc`, `klayout-drc`, `netgen-lvs`, `klayout-xor` | Reports are generated; known pad-deck limitations are downgraded to warnings (see [11](#11-reference-results)) |
 
 Useful variants:
 
@@ -500,7 +535,8 @@ Useful variants:
 # Build in a copy inside WSL for faster I/O (paths inside config.yaml stay relative)
 cp -r /mnt/d/GitHub/cw1997/digital-ic-design-101 ~/ && cd ~/digital-ic-design-101/asic/librelane
 
-# Pin placement: edit asic/librelane/config.yaml, e.g. add IO_PIN_ORDER_CFG: dir::pin_order.cfg
+# Pad order/sides: edit PAD_SOUTH / PAD_EAST / PAD_NORTH / PAD_WEST in config.yaml
+# (IO_PIN_ORDER_CFG is only used by the Classic flow; Chip uses the pad instances)
 # Custom run name (useful when comparing parameter sets)
 librelane --run-tag rows4 config.yaml
 ```
@@ -515,7 +551,7 @@ Every flag below is a LibreLane CLI option; combine them freely.
 | Flag | Effect |
 | --- | --- |
 | `--run-tag <name>` | Write to `runs/<name>/` instead of `runs/RUN_<timestamp>/`, so parameter sets can be compared side by side |
-| `--last-run` | Reuse the newest run directory — required by the viewer flows in [10.6.6](#1066-view-the-layout) |
+| `--last-run` | Reuse the newest run directory. To open a layout after a synthesis-only run, select the full Chip run by tag |
 | `-T <step>` / `-F <step>` | Stop after / start at a step id, e.g. `-T Yosys.Synthesis` |
 | `--only <step>` | Run exactly one step id |
 | `-c KEY=VALUE` | Override one configuration variable for this run only (value is JSON) |
@@ -525,37 +561,22 @@ Every flag below is a LibreLane CLI option; combine them freely.
 | `--condensed` | Compact log output with subprocess logs suppressed |
 | `--overwrite` | Reuse an existing run tag instead of refusing to start |
 
-#### Build speed and iteration profiles
+#### Single-core synthesis benchmark
 
-Measured on this repository (2 × 2 design, sky130A cached, 32-thread machine,
-LibreLane 3.0.17, `--condensed`). Same RTL in all three cases:
+LibreLane 3.0.17 ran the default 2 × 2 RTL on one WSL CPU core with sky130A
+already cached. The table reports the median wall time and highest per-process
+RSS across three synthesis-only runs per configuration.
 
-| Profile | Command | Steps run | Wall time |
-| --- | --- | --- | --- |
-| Synthesis only (syntax, cell count, area) | `librelane -T Yosys.Synthesis config.yaml` | 6 | **5.5 s** |
-| Fast layout (GDS + timing, no sign-off) | `librelane config.yaml config.fast.yaml` | 61 | **55 s** |
-| Sign-off (adds DRC, LVS, XOR, IR drop) | `librelane config.yaml` | 76 | **73 s** |
+| Configuration | ABC strategy | Median wall time | Peak RSS |
+| --- | --- | ---: | ---: |
+| `config.yaml` | `DELAY 0` | **2.36 s** | 68.25 MiB |
+| `config.example.yaml` | `AREA 0` | **2.40 s** | 68.35 MiB |
 
-[`config.fast.yaml`](asic/librelane/config.fast.yaml) flips the "run this step?"
-flags for steps that only verify or polish a layout that has already been built:
-Magic/KLayout DRC, LVS, KLayout XOR, antenna repair, fill insertion, IR-drop
-report, and the in-flow Verilator lint (use `scripts/lint.sh` instead — it is
-more informative). Every step that *builds* the layout still runs, so a fast run
-yields the same netlist, placement, routing, GDS and multi-corner STA; only the
-sign-off reports are missing, and deliverables differ where the skipped
-post-processing would have added something (fill cells, antenna diodes).
-
-Two rules when trimming further:
-
-- keep `RUN_SPEF_EXTRACTION` (RCX) on — `STAPostPNR` consumes its output and the
-  flow aborts without it;
-- do not disable `RUN_POST_CTS_RESIZER_TIMING` / `RUN_POST_GPL_DESIGN_REPAIR`.
-  They cost only ~9 s together and are what keep the reported timing
-  representative of a sign-off run.
-
-For reference, the time in a sign-off run goes roughly: detailed routing 12 s,
-CTS 7 s, KLayout DRC 5 s, post-CTS resizing 4 s, placement repair 3 s, KLayout XOR
-2.5 s, Yosys 2.5 s, Magic DRC 2 s, and under 2 s for each remaining step.
+Repeat using `librelane -j 1 --condensed -T Yosys.Synthesis <config>`. These
+times cover the commands through synthesis on the measured host. Both profiles
+produced fully mapped netlists and passed the gate-level UART matrix test.
+Both also completed the full Chip flow and produced GDSII and reports. The DRC
+and LVS diagnostics remain visible in those reports.
 
 ### 10.6 Inspect the results
 
@@ -570,16 +591,18 @@ your tag (`runs/<name>/`) if you built with `--run-tag`.
 
 | Path | Content |
 | --- | --- |
-| `gds/mpu_top.gds` | **GDSII layout** — the tape-out artefact (primary stream-out) |
+| `gds/chip_top.gds` | **GDSII layout** — the tape-out artefact (primary stream-out) |
 | `mag_gds/`, `klayout_gds/` | the two per-tool GDSII files that the XOR check compares |
-| `def/mpu_top.def`, `odb/mpu_top.odb` | detailed layout as DEF text and as an OpenDB binary |
-| `lef/mpu_top.lef` | abstract (pin and obstruction) view for integration |
+| `def/chip_top.def`, `odb/chip_top.odb` | detailed layout as DEF text and as an OpenDB binary |
 | `nl/`, `pnl/` | gate-level netlist, with and without power pins |
-| `sdc/mpu_top.sdc` | the constraints that implementation and STA actually used |
+
+The Chip flow skips `Magic.WriteLEF` (a full die is not a macro), so there is no
+`final/lef/` directory. Use the GDS/DEF or the Classic flow if you need a macro LEF.
+| `sdc/chip_top.sdc` | the constraints that implementation and STA actually used |
 | `spef/{nom,min,max}/` | extracted parasitics per RC corner |
 | `lib/<corner>/`, `sdf/<corner>/` | per-corner timing library and back-annotated delays |
 | `mag/`, `spice/`, `vh/`, `json_h/` | Magic database, SPICE netlist, Verilog header, Yosys JSON |
-| `render/mpu_top.png` | PNG rendering of the layout |
+| `render/chip_top.png` | PNG rendering of the layout |
 | `metrics.json`, `metrics.csv` | every metric of the run |
 
 #### 10.6.2 Metric summary in one command
@@ -591,15 +614,16 @@ this design:
 ```bash
 python3 - <<'PY'
 import glob, json
-run = sorted(glob.glob('runs/RUN_*'))[-1]
+run = sorted(glob.glob('runs/RUN_*') + glob.glob('runs/chip-*'))[-1]
 m = json.load(open(f'{run}/final/metrics.json'))
 T = 20.0                                   # CLOCK_PERIOD [ns], keep in sync with config.yaml
 ws = m['timing__setup__ws']
 print(f'run            : {run}')
 print(f'std cells      : {m["design__instance__count__stdcell"]}')
-print(f'std-cell area  : {m["design__instance__area__stdcell"]:.1f} um2')
-print(f'die area       : {m["design__die__area"] / 1e6:.5f} mm2')
-print(f'core util      : {100 * m["design__instance__area__stdcell"] / m["design__core__area"]:.1f} %')
+print(f'pad cells      : {m["design__instance__count__padcells"]}')
+print(f'pad area       : {m["design__instance__area__padcells"]:.1f} um2')
+print(f'die area       : {m["design__die__area"] / 1e6:.3f} mm2')
+print(f'core area      : {m["design__core__area"] / 1e6:.3f} mm2')
 print(f'setup slack    : {ws:.3f} ns')
 print(f'hold  slack    : {m["timing__hold__ws"]:.3f} ns')
 print(f'Fmax estimate  : {1000 / (T - ws):.1f} MHz')
@@ -608,15 +632,16 @@ PY
 ```
 
 ```text
-run            : runs/RUN_2026-12-07_16-47-43
-std cells      : 622
-std-cell area  : 5800.6 um2
-die area       : 0.01538 mm2
-core util      : 50.8 %
-setup slack    : 11.113 ns
-hold  slack    : 0.106 ns
-Fmax estimate  : 112.5 MHz
-total power    : 0.400 mW
+run            : runs/chip-final
+std cells      : 2877
+pad cells      : 102
+pad area       : 403163.0 um2
+die area       : 0.810 mm2
+core area      : 0.159 mm2
+setup slack    : 10.992 ns
+hold  slack    : 0.105 ns
+Fmax estimate  : 111.0 MHz
+total power    : 12.214 mW
 ```
 
 Keys worth knowing beyond those above:
@@ -648,13 +673,13 @@ puts the critical path at zero slack, so
 Fmax ≈ 1 / (CLOCK_PERIOD − worst setup slack)
 ```
 
-For this design at `CLOCK_PERIOD = 20 ns` and a worst slack of 11.113 ns:
-`1 / 8.887 ns ≈ 112.5 MHz`.
+For this design at `CLOCK_PERIOD = 20 ns` and a worst slack of 10.992 ns:
+`1 / 9.008 ns ≈ 111.0 MHz`.
 
 ```bash
 python3 - <<'PY'
 import glob, json
-run = sorted(glob.glob('runs/RUN_*'))[-1]
+run = sorted(glob.glob('runs/RUN_*') + glob.glob('runs/chip-*'))[-1]
 m = json.load(open(f'{run}/final/metrics.json'))
 T = 20.0
 for key, slack in sorted(m.items()):
@@ -665,14 +690,14 @@ PY
 ```
 
 ```text
-max_ff_n40C_1v95       setup  14.251 ns  ->    174.0 MHz
-max_ss_100C_1v60       setup  11.113 ns  ->    112.5 MHz
-nom_tt_025C_1v80       setup  13.445 ns  ->    152.6 MHz
+max_ff_n40C_1v95       setup  14.364 ns  ->    177.4 MHz
+max_ss_100C_1v60       setup  10.992 ns  ->    111.0 MHz
+nom_tt_025C_1v80       setup  13.648 ns  ->    157.4 MHz
 ...
 ```
 
 Read it as an interval, not a single headline number: the process corner decides
-whether you are looking at 112 MHz (slow, hot, low voltage) or 174 MHz (fast, cold,
+whether you are looking at 111 MHz (slow, hot, low voltage) or 177 MHz (fast, cold,
 high voltage). Three caveats:
 
 - The formula assumes only the clock period changes. `IO_DELAY_CONSTRAINT` is a
@@ -715,53 +740,30 @@ must be empty, and `47-checker-trdrc` turns a non-empty file into a flow error.
 
 #### 10.6.5 Synthesis results
 
-The Yosys stage writes its own report set to `06-yosys-synthesis/reports/`:
+After running the workshop command, inspect the report in
+`runs/synth-demo/*-yosys-synthesis/reports/`. The step number can vary with the flow.
 
 | File | Content |
 | --- | --- |
-| `stat.rpt` | Yosys `stat`: wires, ports, total cells and area, then one line per cell type |
-| `stat.json` | the same data, machine-readable (`modules` → `\mpu_top`) |
-| `pre_synth_chk.rpt`, `chk.rpt` | combinational loops, multiply driven and undriven nets — must be empty |
-| `latch.rpt` | inferred latches — must be empty for a synchronous design |
-
-Top cell types by instance count, straight from `stat.rpt`:
+| `stat.rpt` | Mapped cell counts by type, estimated area, wires, and ports |
+| `stat.json` | Machine-readable statistics for the `chip_top` design |
+| `pre_synth_chk.rpt`, `chk.rpt` | Netlist checks, including loops and driver issues |
+| `latch.rpt` | Latch inference log |
 
 ```bash
-awk '/ cells$/{f=1;next} f && $1 ~ /^[0-9]+$/ {print $1, $2, $3}' \
-    runs/RUN_*/06-yosys-synthesis/reports/stat.rpt | sort -nr | head -12
+cat runs/synth-demo/*-yosys-synthesis/reports/stat.rpt
 ```
 
-```text
-74 1.94E+03 sky130_fd_sc_hd__dfrtp_2
-27 304.042 sky130_fd_sc_hd__mux2_1
-25 187.68 sky130_fd_sc_hd__and3_2
-21 131.376 sky130_fd_sc_hd__nor2_2
-...
-```
-
-The 74 `dfrtp_2` cells are the state and counter flip-flops; the `mux2`/`and3`/`nor2` rows
-are the protocol FSM and the UART datapath. The mapped netlist itself is `final/nl/mpu_top.nl.v`,
-and `06-yosys-synthesis/yosys-synthesis.log` contains the full transcript including the
-ABC mapping statistics.
-
-Synthesis is the fast inner loop — six steps, about six seconds:
-
-```bash
-librelane -T Yosys.Synthesis config.yaml --run-tag synth --condensed
-```
-
-Run it after every RTL edit; area and cell count change immediately, and the checkers in
-the same six steps catch latches, combinational loops and unmapped cells before the layout
-stages spend minutes on them.
+Use `runs/synth-demo/final/nl/chip_top.nl.v` for gate-level simulation.
 
 #### 10.6.6 View the layout
 
-All three viewers open the *last* run, so no path has to be typed (inside the nix-shell):
+Open the completed Chip run by its tag.
 
 ```bash
-librelane --last-run --flow openinklayout  config.yaml   # KLayout: GDS, full layer stack
-librelane --last-run --flow openinopenroad config.yaml   # OpenROAD GUI: ODB, placement and routing
-librelane --last-run --flow openinmagic    config.yaml   # Magic: extraction-level view
+librelane --run-tag chip-demo --flow openinklayout  config.yaml   # KLayout: GDS, full layer stack
+librelane --run-tag chip-demo --flow openinopenroad config.yaml   # OpenROAD GUI: ODB, placement and routing
+librelane --run-tag chip-demo --flow openinmagic    config.yaml   # Magic: extraction-level view
 ```
 
 The three are complementary: KLayout shows the drawn geometry with the sky130 layer
@@ -770,8 +772,8 @@ attached, and Magic shows what the extraction/LVS flow actually sees.
 
 - Windows 11 ships WSLg, so the window appears like a native application.
 - Windows 10 needs an X server (e.g. VcXsrv) and `DISPLAY` set in WSL.
-- No GUI at all? `final/render/mpu_top.png` is written by every run, or copy
-  `final/gds/mpu_top.gds` to Windows and open it with the KLayout Windows build.
+- No GUI at all? `final/render/chip_top.png` is written by every run, or copy
+  `final/gds/chip_top.gds` to Windows and open it with the KLayout Windows build.
 
 #### 10.6.7 Sign-off at a glance
 
@@ -827,7 +829,7 @@ Nothing is vendored into this repository. LibreLane downloads the PDK on first u
 │   │   ├── gds/                   # cell layouts needed by stream-out
 │   │   ├── cdl/, spice/           # transistor-level views for LVS and extraction
 │   │   └── verilog/, mag/, maglef/
-│   ├── sky130_fd_io/              # I/O pads (unused here)
+│   ├── sky130_fd_io/              # I/O pad cells, Verilog/Liberty/GDS/CDL views used by Chip flow
 │   ├── sky130_fd_pr/              # primitive devices
 │   ├── sky130_fd_sc_hvl/          # high-voltage cells
 │   ├── sky130_ml_xx_hd/           # auxiliary library (unused here)
@@ -938,28 +940,55 @@ in the design configuration is allowed and is what `MAX_FANOUT_CONSTRAINT: 6` do
 
 ## 11. Reference results
 
-Measured on this repository (2 × 2 matrices, 50 MHz target, sky130A `sky130_fd_sc_hd`,
-Classic flow, `FP_CORE_UTIL: 35`, `PL_TARGET_DENSITY_PCT: 40`):
+Measured on this repository (2 × 2 matrices, 50 MHz target, sky130A
+`sky130_fd_sc_hd` + `sky130_ef_io`, `--run-tag chip-final`):
+
+### 11.1 Full-chip result (current default)
+
+| Metric | Value |
+| --- | --- |
+| Flow | LibreLane 3.0.17 **Chip**, 82 steps, `Flow complete.` |
+| Die / core | 900 × 900 µm (0.810 mm²) / 250.24–649.98 × 250.24–647.36 µm (0.159 mm²) |
+| Pads | 10 GPIO + 2 supply pads, 90 IO fillers, 4 corners; pad area ≈ 403 163 µm² |
+| Standard cells | 2877 functional cells (78 sequential), 41437 fill cells, 2220 tap cells |
+| Worst setup slack | +10.992 ns (`max_ss_100C_1v60`) |
+| Worst hold slack | +0.105 ns |
+| Estimated Fmax | ≈ 111 MHz slow / ≈ 177 MHz fast ([10.6.3](#1063-estimating-fmax)) |
+| Route DRC / antenna | 0 / 0 |
+| RCX + 9-corner STA | completed, 0 setup/hold TNS |
+| Total power (default activity) | ≈ 12.2 mW including pads |
+| Magic / KLayout DRC | 512 619 / 230 reported — pad-internal rules from the pinned PDK view |
+| Netgen LVS | 14 reported errors — one renamed supply net (`vccd`/`vssd`) in the extracted pad ring |
+| Power-grid check | 560 496 reported — no `VSRC_LOC_FILES`/package model supplied |
+| Seal ring / density / antenna (KLayout) | steps present but skipped: this PDK revision has no scripts |
+| IR-drop report | disabled: it needs `VSRC_LOC_FILES` and reported false connectivity failures |
+
+The Chip flow is therefore a complete **implementation** flow: it really places a
+pad ring, routes the die, extracts parasitics, closes timing and streams GDSII.
+It is **not** a clean tape-out sign-off with this PDK version; the DRC/LVS/PDN
+numbers are kept in `final/` for inspection but their error gates are relaxed in
+`config.yaml` as documented. The core-only Classic run remains clean.
+
+### 11.2 Core-only Classic result (legacy comparison)
+
+Measured with the old `meta.flow: Classic` configuration and the same 2 × 2 core:
 
 | Metric | Value |
 | --- | --- |
 | Die area | 118.76 µm × 129.48 µm (≈ 0.015 mm²) |
 | Standard-cell instances | 622 (78 sequential, 380 combinational, 164 tap) |
 | Core utilisation | 50.8 % |
-| Worst setup slack | +11.11 ns (`max_ss_100C_1v60`) |
-| Worst hold slack | +0.11 ns (`min_ff_n40C_1v95`) |
-| Estimated Fmax | ≈ 112 MHz at the slow corner, ≈ 174 MHz at the fast corner ([10.6.3](#1063-estimating-fmax)) |
-| Clock skew after CTS | ≤ 0.41 ns worst case, 0 setup/hold violations |
-| DRC (Magic + KLayout) | 0 violations |
-| LVS (Netgen) | Circuits match uniquely |
-| Antenna violations | 0 |
-| Total power (default activity) | ≈ 0.40 mW |
+| Worst setup / hold slack | +11.11 ns / +0.11 ns |
+| Estimated Fmax | ≈ 112 MHz slow / ≈ 174 MHz fast |
+| Magic + KLayout DRC | 0 |
+| LVS / antenna | match uniquely / 0 |
+| Total power | ≈ 0.40 mW |
 
 The 622 cells are what is left after the cleanup pass: the operator is a single
 level of AND gates instead of a registered stage with its own valid flop, and the
 two FSM counters are `$clog2`-wide instead of 32-bit integers.
 
-Numbers shift slightly with LibreLane versions, PDK revisions and parameter changes —
+Numbers shift with LibreLane versions, PDK revisions and parameter changes —
 always trust the `metrics.json` of your own run.
 
 ## 12. Troubleshooting
@@ -974,7 +1003,12 @@ always trust the `metrics.json` of your own run.
 | Builds crawl or `Input/output error` on `/mnt/d` | Windows-drive I/O through 9p is slow. Copy the repository into the Linux home (`cp -r /mnt/d/... ~/`) and rerun. |
 | Flow stops on the first run while fetching the PDK | It is downloading sky130A into `~/.ciel` (several GB). Re-run; the download resumes. Check free disk space. |
 | `[GPL-0302] Target density ... is too low` | Harmless for a small design; raise `PL_TARGET_DENSITY_PCT` (e.g. 50) if you want it gone. |
-| KLayout does not open | No GUI backend: Windows 10 needs an X server, Windows 11 has WSLg. Alternatively open `final/gds/mpu_top.gds` with the KLayout Windows build. |
+| `[PAD-0002] ... touching, but connected to different nets` | Power/analogy rails on adjacent pads disagree. Use the project's `pad_cfg.tcl` (R180 rotations) and keep all `AMUXBUS_A/B` pins on one net. |
+| `Module sky130_ef_io__... does not have a port named ...` in Yosys | The PDK liberty hides `pg_pin` supplies. `EXTRA_VERILOG_MODELS` points at `rtl/pads/sky130_pad_blackbox.sv`; keep it. |
+| Magic says `Cell ... is an abstract view; cannot write GDS` | Add the pad's standalone GDS to `PAD_GDS` (e.g. `sky130_ef_io__gpiov2_pad_wrapped.gds`). |
+| `Encountered one or more fatal errors while running Magic` from pad GDS read | Known non-fatal errors in unused sky130 analogue cells; `MAGIC_CAPTURE_ERRORS: false` is set for this PDK revision. |
+| Huge DRC/LVS/power-grid counts at the end of a Chip run | Known limitation of the pinned pad views; see [11.1](#111-full-chip-result-current-default). Core-only Classic remains clean. |
+| KLayout does not open | No GUI backend: Windows 10 needs an X server, Windows 11 has WSLg. Alternatively open `final/gds/chip_top.gds` with the KLayout Windows build. |
 | `Specified license is not valid for this machine` (Quartus) | Install a valid Quartus license, or use Quartus Prime Lite for Cyclone IV. |
 | Testbench hangs instead of finishing | Check `CLK_FREQ`/`BAUD_RATE` consistency between DUT and testbench; the TB computes its bit period from those parameters. |
 
@@ -990,6 +1024,8 @@ Read the RTL in this order — each file only depends on the ones before it:
 4. `rtl/uart/uart_rx.sv` — synchroniser, oversampling, FSM, valid/ready.
 5. `rtl/uart/uart_tx.sv` — bit ticks, LSB-first shifting, parity generation.
 6. `rtl/mpu_top.sv` — frame FSM, byte packing/unpacking, module handshakes.
+7. `rtl/chip_top.sv` — pad instances, supply domains and the pad-ring bus that
+   turn the core into a complete die.
 
 Once those six files are clear, the natural next steps are: change `ROWS`/`COLS` to
 4 × 4 and compare area and timing in LibreLane (`--run-tag rows4`), switch to even
@@ -1004,7 +1040,10 @@ with a streaming interface.
 | [`docs/protocol.md`](docs/protocol.md) | Frame layout, UART timing, valid/ready rules, parameter examples |
 | [`docs/protocol.zh-Hant.md`](docs/protocol.zh-Hant.md) | Traditional Chinese version of the protocol reference |
 | [`asic/librelane/config.yaml`](asic/librelane/config.yaml) | Commented LibreLane configuration for this design |
-| [`asic/librelane/config.fast.yaml`](asic/librelane/config.fast.yaml) | Speed profile: skips sign-off-only steps for fast RTL iteration |
+| [`asic/librelane/config.example.yaml`](asic/librelane/config.example.yaml) | Standalone Chip configuration with the original `AREA 0` preset |
+| [`asic/librelane/pad_cfg.tcl`](asic/librelane/pad_cfg.tcl) | Padring script with the R180 rotations required by sky130 |
+| [`rtl/pads/sky130_pad_blackbox.sv`](rtl/pads/sky130_pad_blackbox.sv) | Synthesis-only full pin lists for PDK pad black boxes |
+| [`tb/pdk_io_stubs.sv`](tb/pdk_io_stubs.sv) | Behavioural pad models for Icarus/Verilator |
 | [`fpga/quartus/mpu.qsf`](fpga/quartus/mpu.qsf) | Quartus settings with a commented pin-assignment template |
 
 External references:

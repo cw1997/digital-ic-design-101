@@ -9,14 +9,19 @@ TB="$ROOT/tb"
 OUT="$ROOT/sim_out"
 mkdir -p "$OUT"
 
-# The design top (rtl/mpu_top.sv) is part of the RTL tree found below.
-RTL_FILES="$(find "$RTL" -name '*.sv' | sort | tr '\n' ' ')"
+# The design tops (rtl/mpu_top.sv and rtl/chip_top.sv) are part of the RTL
+# tree found below.  PDK I/O cells are black boxes in the ASIC flow, so the
+# behavioural stand-ins are compiled only for simulation.
+# rtl/pads/sky130_pad_blackbox.sv is synthesis-only; the behavioural stubs in
+# tb/ replace it for Icarus simulations.
+RTL_FILES="$(find "$RTL" -name '*.sv' ! -path "$RTL/pads/*" | sort | tr '\n' ' ')"
+STUB_FILES="$TB/pdk_io_stubs.sv"
 
-for TBNAME in tb_operator_and tb_operator_shift tb_uart tb_mpu_top; do
+for TBNAME in tb_operator_and tb_operator_shift tb_uart tb_mpu_top tb_chip_top; do
     echo "=============================================================="
     echo " Running $TBNAME"
     echo "=============================================================="
-    iverilog -g2012 -s "$TBNAME" -o "$OUT/$TBNAME.out" $RTL_FILES "$TB/$TBNAME.sv"
+    iverilog -g2012 -s "$TBNAME" -o "$OUT/$TBNAME.out" $RTL_FILES $STUB_FILES "$TB/$TBNAME.sv"
     vvp "$OUT/$TBNAME.out"
 done
 

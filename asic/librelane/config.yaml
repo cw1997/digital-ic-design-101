@@ -1,589 +1,675 @@
-# =============================================================================
-# LibreLane configuration -- design "mpu_top" (UART matrix-product accelerator)
-# -----------------------------------------------------------------------------
-# PDK          : sky130A / sky130_fd_sc_hd
-# Clock        : clock_i, 20 ns (50 MHz), matches the FPGA constraint
-# Tool         : LibreLane 3.0.17, Classic flow, meta.version 2
-# Run          : librelane config.yaml            (inside the LibreLane nix-shell)
-# Fast loop    : librelane config.yaml config.fast.yaml   (skips sign-off steps)
-# Synthesis    : librelane -T Yosys.Synthesis config.yaml (area/syntax in ~7 s)
-# Add --dockerized when running from the LibreLane Docker image instead of Nix.
-# Output       : runs/RUN_<timestamp>/final/  (GDS, DEF, LEF, netlist, reports)
+# LibreLane 3.0.17 | sky130A / sky130_fd_sc_hd | UART matrix accelerator
+# Workshop profile (DELAY 0)
 #
-# The flow implements pure RTL only: I/O pads, level shifters and a padframe
-# are out of scope for this teaching project.
+# Synthesis: librelane --condensed -T Yosys.Synthesis --run-tag synth-demo config.yaml
+# Full Chip: librelane --run-tag chip-demo config.yaml
+# Outputs: runs/synth-demo/final/nl/chip_top.nl.v and runs/chip-demo/final/gds/chip_top.gds.
 #
-# HOW TO READ THIS FILE ------------------------------------------------------
-#   1. ACTIVE entries (no leading '#') are the settings this design uses.
-#   2. Everything else is a REFERENCE entry in the form
-#          # NAME: <default>   # what it does, units, why you would change it
-#      Uncomment a reference line to override that knob. Reference entries are
-#      deliberately inert: leaving them commented guarantees the flow keeps
-#      running exactly as the README's measured results describe.
-#   3. "[PDK: <value>]" or "PDK-supplied" means the sky130A PDK config.tcl
-#      already supplies that value. Override it only when you need to pin it,
-#      not "just because".
-#   4. Variable names, defaults and units were verified against LibreLane
-#      3.0.17 (librelane/config/flow.py and librelane/steps/*.py). If you update
-#      LibreLane, re-check `librelane --help` for renamed variables first.
-# =============================================================================
+# Single-core WSL benchmark, cached PDK, 2x2 RTL, median of three runs:
+# AREA 0: 2.40 s. DELAY 0 with WARNING logging: 2.36 s. Peak RSS: about 68 MiB.
+#
+# How to read this file
+#   Every setting uses one end-of-line comment: purpose [type: ...; steps: ...; aliases: ...].
+#   'steps: X.* (N)' groups N registered LibreLane 3.0.17 steps under namespace X.
+#   A line starting with '# KEY:' is a reference example; remove '# ' to activate it.
+#   PDK settings inherit from the selected kit or library. Use dir:: for design-relative
+#   paths and pdk_dir:: for PDK-relative paths. ref:: references values, refg:: also
+#   expands globs, and expr:: evaluates numbers. pdk:: and scl:: allow conditional overrides.
+# Reference: https://github.com/librelane/librelane/tree/3.0.17/librelane
+# Configuration descriptions adapted from LibreLane (Apache-2.0).
+# https://github.com/librelane/librelane/blob/3.0.17/License
 
 # -----------------------------------------------------------------------------
-# 0. Flow selection (read by every step, must come first)
+# Flow metadata
 # -----------------------------------------------------------------------------
 meta:
-  version: 2               # config-schema version; 2 is the only supported value
-  flow: Classic            # the standard RTL-to-GDSII flow used by this project
-                           # (other flows shipped with 3.0.17: Chip,
-                           # VHDLClassic, SynthesizeExploration, Optimizing)
-  # substituting_steps: {}             # map step id -> replacement step id
-  # step: ""                           # run only one step (same as CLI -T/--only)
-  # librelane_version: "3.0.17"        # stamp/report only; does not gate the run
+  version: 2                                                            # Strict v2 configuration schema.
+  flow: Chip                                                            # Built-in flow name or ordered list of step IDs. The default is Classic.
+  # substituting_steps: {}                                              # Replace step IDs or patterns. null removes a step. Prefix + or - to insert after or before.
+  # step: null                                                          # Step ID for standalone step execution.
+  # librelane_version: "3.0.17"                                         # Recorded tool version for reproducibility checks.
 
 # -----------------------------------------------------------------------------
-# 1. Design and HDL sources
+# Design, HDL, and paths
 # -----------------------------------------------------------------------------
-# Must match the module name declared in ../../rtl/mpu_top.sv
-DESIGN_NAME: mpu_top
 
-# dir:: paths are resolved relative to this configuration file, so the design
-# can be launched from any working directory.
-VERILOG_FILES:
-  - dir::../../rtl/mpu_top.sv
-  - dir::../../rtl/operator/operator_and.sv
-  - dir::../../rtl/operator/operator_shift.sv
-  - dir::../../rtl/uart/uart_baud.sv
-  - dir::../../rtl/uart/uart_rx.sv
-  - dir::../../rtl/uart/uart_tx.sv
-
-# Reference: source-list knobs
-# VERILOG_INCLUDE_DIRS: []          # directories for `include` resolution
-# VERILOG_DEFINES: []               # preprocessor defines, e.g. [USE_POWER_PINS]
-# VERILOG_POWER_DEFINE: USE_POWER_PINS   # default: USE_POWER_PINS; define name
-#                                   # that guards VDD/GND connections in RTL
-# VHDL_FILES: []                    # VHDL sources (VHDLClassic flow only)
-# GHDL_ARGUMENTS: []                # extra flags for the GHDL frontend
-# USE_SLANG: false                  # default: false; route parsing through the
-#                                   # Slang frontend (better SystemVerilog support)
-# SLANG_ARGUMENTS: []               # flags for Slang, e.g. ["--keep-hierarchy"]
-# SYNTH_PARAMETERS: []              # yosys `chparam` overrides, e.g.
-#                                   # ["ROWS=4", "COLS=4"]. Only synthesis sees
-#                                   # these, so the testbench and the SDC must
-#                                   # be updated together or GDS no longer
-#                                   # matches simulation.
-# SYNTH_ELABORATE_ONLY: false       # default: false; skip logic mapping (for
-#                                   # structural netlists that are already mapped)
+DESIGN_NAME: "chip_top"                                                 # Top-level HDL module or entity name. Use a valid C identifier. [type: str (required); steps: Common]
+# DESIGN_DIR:                                                           # Design root for path resolution. Set via the CLI or Config.load. [type: Path (default: main configuration directory; set with --design-dir); steps: Common]
+VERILOG_FILES:                                                          # Verilog and SystemVerilog sources for the top module and its dependencies. [type: list[Path] (required); steps: Yosys.JsonHeader, Yosys.Synthesis, Yosys.EQY, Verilator.Lint]
+  - "dir::../../rtl/chip_top.sv"
+  - "dir::../../rtl/mpu_top.sv"
+  - "dir::../../rtl/operator/operator_and.sv"
+  - "dir::../../rtl/operator/operator_shift.sv"
+  - "dir::../../rtl/uart/uart_baud.sv"
+  - "dir::../../rtl/uart/uart_rx.sv"
+  - "dir::../../rtl/uart/uart_tx.sv"
+# VERILOG_INCLUDE_DIRS: null                                            # The Verilog `include` directories. [type: list[Path] | null (default: null); steps: Yosys.JsonHeader, Yosys.Synthesis, Yosys.EQY, Verilator.Lint]
+# VERILOG_DEFINES: null                                                 # Preprocessor defines for input Verilog files. [type: list[str] | null (default: null); steps: Yosys.JsonHeader, Yosys.Synthesis, Yosys.EQY, Verilator.Lint; aliases: SYNTH_DEFINES]
+# VERILOG_POWER_DEFINE: "USE_POWER_PINS"                                # Preprocessor macro that guards explicit RTL power and ground ports. [type: str | null (default: "USE_POWER_PINS"); steps: Yosys.JsonHeader, Yosys.Synthesis, Yosys.EQY, Odb.WriteVerilogHeader, Verilator.Lint; aliases: SYNTH_USE_PG_PINS_DEFINES, SYNTH_POWER_DEFINE]
+# USE_SLANG: false                                                      # Use the yosys-slang frontend for broader SystemVerilog support. [type: bool (default: false); steps: Yosys.JsonHeader, Yosys.Synthesis, Yosys.EQY; aliases: USE_SYNLIG]
+# SLANG_ARGUMENTS: null                                                 # Arguments passed to yosys-slang. Use --keep-hierarchy to preserve hierarchy at the frontend. [type: list[str] | null (default: null); steps: Yosys.JsonHeader, Yosys.Synthesis, Yosys.EQY]
+# VHDL_FILES:                                                           # VHDL sources in dependency order. Set the VHDL top with DESIGN_NAME. [type: list[Path] (required); steps: Yosys.VHDLSynthesis]
+# GHDL_ARGUMENTS: null                                                  # Arguments passed to GHDL, for example --std=08. [type: list[str] | null (default: null); steps: Yosys.VHDLSynthesis]
 
 # -----------------------------------------------------------------------------
-# 2. PDK and standard-cell library
+# PDK, cell libraries, and hard macros
 # -----------------------------------------------------------------------------
-PDK: sky130A
-STD_CELL_LIBRARY: sky130_fd_sc_hd
 
-# Reference: environment, not configuration files
-# DESIGN_DIR: "."                   # default: directory of this config file
-# PDK_ROOT: "~/.ciel"               # default: from the environment / --pdk-root
-#                                   # (both are CLI/env concepts: pass them with
-#                                   # `--pdk-root` instead of editing this file)
-
-# Reference: library views the PDK already declares (PDK default shown)
-# VDD_PIN: VPWR                     # power pin name of every standard cell
-# GND_PIN: VGND                     # ground pin name of every standard cell
-# SCL_POWER_PINS: [VPWR, VPB]       # power pins including the n-well bias
-# SCL_GROUND_PINS: [VGND, VNB]      # ground pins including the p-substrate bias
-# TECH_LEFS: {nom_*: ..., min_*: ..., max_*: ...}   # technology LEF per corner
-# LIB: {"*_tt_025C_1v80": [...], ...}               # liberty file per corner
-# CELL_CDLS: [sky130_fd_sc_hd.cdl]  # CDL view, used by Netgen LVS
-# DEFAULT_CORNER: nom_tt_025C_1v80  # corner used when none is named explicitly
-# STA_CORNERS: [nom_tt_025C_1v80, nom_ss_100C_1v60, nom_ff_n40C_1v95,
-#               min_tt_025C_1v80, min_ss_100C_1v60, min_ff_n40C_1v95,
-#               max_tt_025C_1v80, max_ss_100C_1v60, max_ff_n40C_1v95]
-#                                   # 3 process x 3 RC corners: the "multi-corner"
-#                                   # half of MCSTA. Drop min_*/max_* to trade
-#                                   # runtime for less pessimistic review.
-# PRIMARY_GDSII_STREAMOUT_TOOL: magic   # GDS that goes to the foundry; KLayout
-#                                   # is kept as the independent XOR cross-check
-# PLACE_SITE: unithd                # placement grid site from the tech LEF
-# RT_MIN_LAYER: met1               # lowest routing layer
-# RT_MAX_LAYER: met5               # highest routing layer
-# FILL_CELLS: [sky130_fd_sc_hd__fill_2, sky130_fd_sc_hd__fill_1]
-# DECAP_CELLS: [sky130_fd_sc_hd__decap_3]
-# TRISTATE_CELLS: ["sky130_fd_sc_hd__ebuf*"]
-# WELLTAP_CELL: sky130_fd_sc_hd__tapvpwrvgnd_1   # tap cell for the n-well ties
-# ENDCAP_CELL: sky130_fd_sc_hd__decap_3          # cell terminating each row
-# DIODE_CELL: sky130_fd_sc_hd__diode_2/DIODE     # antenna-fix diode
-# SYNTH_DRIVING_CELL: sky130_fd_sc_hd__inv_2/Y   # drives top-level inputs in STA
-# SYNTH_CLK_DRIVING_CELL: null                   # clock input driver; falls
-#                                   # back to SYNTH_DRIVING_CELL when null
-# SYNTH_TIEHI_CELL: sky130_fd_sc_hd__conb_1/HI
-# SYNTH_TIELO_CELL: sky130_fd_sc_hd__conb_1/LO
-# SYNTH_BUFFER_CELL: sky130_fd_sc_hd__buf_2/A/X  # {cell}/{in}/{out}
-# CELL_PAD_EXCLUDE: ["*__tap*", "*__decap*", "*__fill*"]
-# EXTRA_EXCLUDED_CELLS: []          # cells banned from synth *and* PnR
-# MACROS: {}                        # pre-hardened macro objects (none here)
-# EXTRA_LEFS / EXTRA_GDS / EXTRA_VERILOG_MODELS / EXTRA_SPICE_MODELS / EXTRA_CDLS: []
-#                                   # file lists for macros, pads or black boxes
-# PAD_*:                            # padframe variables (PAD_LIBS, PAD_CORNER,
-#                                   # PAD_FILLERS, PAD_SITE_NAME, ...). Unused:
-#                                   # this teaching design has no padring.
-
-# -----------------------------------------------------------------------------
-# 3. Clock and timing constraints (become the generated SDC)
-# -----------------------------------------------------------------------------
-CLOCK_PORT: clock_i
-CLOCK_PERIOD: 20.0        # ns; 50 MHz, same value as fpga/quartus/mpu.sdc
-
-# Constraints pinned explicitly so the numbers in README stay reproducible even
-# if the PDK defaults are revised. Values equal the sky130A defaults today.
-CLOCK_UNCERTAINTY_CONSTRAINT: 0.25   # ns; clock jitter/skew allowance
-CLOCK_TRANSITION_CONSTRAINT: 0.15    # ns; clock slew target
-MAX_TRANSITION_CONSTRAINT: 0.75      # ns; max slew on any net
-MAX_CAPACITANCE_CONSTRAINT: 0.2      # pF; max load per driver
-MAX_FANOUT_CONSTRAINT: 6             # cells; tighter than the PDK default of 10
-                                     # so the router has an easier time
-
-# Reference: more timing knobs
-# CLOCK_NET: clock_i                # net to root the clock tree on; defaults to
-#                                   # CLOCK_PORT when unset
-# OUTPUT_CAP_LOAD: 33.442           # fF; capacitive load assumed on outputs
-# IO_DELAY_CONSTRAINT: 20           # % of the clock period used as I/O delay
-# TIME_DERATING_CONSTRAINT: 5       # %; on-chip/off-chip derating factor
-# DEFAULT_MAX_TRAN: null            # ns; default max transition for synth + CTS
-# PNR_SDC_FILE: null               # custom SDC for all implementation steps
-# SIGNOFF_SDC_FILE: null           # custom SDC for post-layout STA sign-off
-# RCX_SDC_FILE: null               # custom SDC for RCX-based STA
-#                                   # (all three fall back to a generated SDC
-#                                   # built from CLOCK_PORT/CLOCK_PERIOD above)
+PDK: "sky130A"                                                          # The process design kit (PDK). Must be a valid C identifier, i.e., matches the regular expression `[_a-zA-Z][_a-zA-Z0-9]+`. [type: str (default: "sky130A"); steps: Common]
+# PDK_ROOT:                                                             # Root directory for PDK installations. Set via the CLI or environment. [type: Path (default: CLI option --pdk-root, PDK_ROOT environment variable, or Ciel); steps: Common]
+STD_CELL_LIBRARY: "sky130_fd_sc_hd"                                     # The default standard cell library to be used under the specified PDK. Must be a valid C identifier, i.e., matches the regular expression `[_a-zA-Z][_a-zA-Z0-9]+`. [type: str (from PDK/library, required); steps: Common]
+# VDD_PIN:                                                              # The power pin for the cells. [type: str (from PDK/library, required); steps: Common]
+# GND_PIN:                                                              # The ground pin for the cells. [type: str (from PDK/library, required); steps: Common]
+VDD_NETS:                                                               # The power nets/pins to be used when creating the power grid for the design. [type: list[str] | null (default: null); steps: Common]
+  - "vccd"
+GND_NETS:                                                               # The ground nets/pins to be used when creating the power grid for the design. [type: list[str] | null (default: null); steps: Common]
+  - "vssd"
+# SCL_POWER_PINS:                                                       # SCL-specific power pins. [type: list[str] (from PDK/library, required); steps: Common; aliases: STD_CELL_POWER_PINS]
+# SCL_GROUND_PINS:                                                      # SCL-specific ground pins. [type: list[str] (from PDK/library, required); steps: Common; aliases: STD_CELL_GROUND_PINS]
+# TECH_LEFS:                                                            # Map of corner patterns to technology LEF files. A corner not matched here will not be supported by OpenRCX in the default flow. [type: dict[str, Path] (from PDK/library, required); steps: Common]
+# LIB:                                                                  # A map from corner patterns to a list of associated liberty files. Exactly one entry must match the `DEFAULT_CORNER`. [type: dict[str, list[Path]] (from PDK/library, required); steps: Common]
+# CELL_LEFS:                                                            # LEF file(s) for the standard cells. [type: list[Path] (from PDK/library, required); steps: Common; aliases: CELLS_LEF]
+# CELL_GDS:                                                             # GDSII file(s) for the standard cells. [type: list[Path] (from PDK/library, required); steps: Common; aliases: GDS_FILES, CELLS_GDS]
+# CELL_VERILOG_MODELS: null                                             # Verilog model(s) for the standard cells. [type: list[Path] | null (from PDK/library, null if unset); steps: Common]
+# CELL_BB_VERILOG_MODELS: null                                          # Black-box Verilog model(s) for the standard cells. [type: list[Path] | null (from PDK/library, null if unset); steps: Common]
+# CELL_SPICE_MODELS: null                                               # SPICE model(s) for the standard cells. [type: list[Path] | null (from PDK/library, null if unset); steps: Common]
+# CELL_CDLS: null                                                       # A circuit-design language view of the standard cell library. [type: list[Path] | null (from PDK/library, null if unset); steps: Common; aliases: STD_CELL_LIBRARY_CDL]
+# CELL_MAGLEFS: null                                                    # List of pre-processed abstract LEF views for cells. Read as a fallback for undefined cells in scripts where cells are black-boxed. [type: list[Path] | null (from PDK/library, null if unset); steps: Magic.*, (6, steps)]
+# CELL_MAGS: null                                                       # List of pre-processed concrete views for cells. Read as a fallback for undefined cells. [type: list[Path] | null (from PDK/library, null if unset); steps: Magic.*, (6, steps)]
+# CELL_PAD_EXCLUDE:                                                     # List of cells to be excluded from cell padding. [type: list[str] (from PDK/library, required); steps: Common]
+# DECAP_CELLS:                                                          # List of cell names or wildcards of decap cells to be used in fill insertion. [type: list[str] (from PDK/library, required); steps: Common; aliases: DECAP_CELL]
+# FILL_CELLS:                                                           # List of cell names or wildcards of fill cells to be used in fill insertion. [type: list[str] (from PDK/library, required); steps: Common; aliases: FILL_CELL]
+# ENDCAP_CELL: null                                                     # Optional 'end-cap' decap cells placed at either side of a design. [type: str | null (from PDK/library, null if unset); steps: Common; aliases: FP_ENDCAP_CELL]
+# WELLTAP_CELL: null                                                    # The cell used for tap insertion. If not defined, steps should not attempt to insert welltap cells. [type: str | null (from PDK/library, null if unset); steps: Common; aliases: FP_WELLTAP_CELL]
+# TRISTATE_CELLS: null                                                  # List of cell names or wildcards of tri-state buffers. [type: list[str] | null (from PDK/library, null if unset); steps: Common; aliases: TRISTATE_CELL_PREFIX]
+# DIODE_CELL: null                                                      # A diode cell used to fix antenna violations, in the format `{cell}/{port}`. If not defined, steps should not attempt to repair the antenna effect by inserting diode cells. [type: str | null (from PDK/library, null if unset); steps: Common]
+# SYNTH_EXCLUDED_CELL_FILE:                                             # Path to a text file containing a list of (wildcards matching) cells to be excluded from the lib file in synthesis alone. [type: Path (from PDK/library, required); steps: Common; aliases: NO_SYNTH_CELL_LIST, SYNTH_EXCLUSION_CELL_LIST]
+# PNR_EXCLUDED_CELL_FILE:                                               # Path to a text file containing a list of undesirable or bad (DRC-failed or complex pinout) cells or wildcards matching cells to be excluded from synthesis AND PnR. [type: Path (from PDK/library, required); steps: Common; aliases: DRC_EXCLUDE_CELL_LIST, PNR_EXCLUSION_CELL_LIST]
+# EXTRA_EXCLUDED_CELLS: null                                            # Wildcards matching additional cells to exclude from both synthesis and PnR. [type: list[str] | null (default: null); steps: Common; aliases: RSZ_DONT_USE_CELLS, DONT_USE_CELLS]
+# MACROS:                                                               # Hardened macro views and placements, keyed by HDL module name. Example for a hardened macro. Replace the module name, instance, and paths. [type: dict[str, Macro] | null (default: null); steps: Common]
+#   sram_demo:
+#     gds: [dir::macros/sram_demo.gds]                                  # At least one GDSII file
+#     lef: [dir::macros/sram_demo.lef]                                  # At least one abstract LEF
+#     instances:                                                        # Instance names and placement hints
+#       u_sram:
+#         location: [50, 100]                                           # [x, y] in µm, or null for automatic placement
+#         orientation: N                                                # N/FN/W/FW/S/FS/E/FE, or an OpenAccess alias
+#     vh: []                                                            # Verilog headers
+#     nl: [dir::macros/sram_demo.v]                                     # Gate-level netlists
+#     pnl: []                                                           # Gate-level netlists with power pins
+#     spef: {"nom_*": [dir::macros/sram_demo.spef]}                     # Parasitic views by corner pattern
+#     lib: {"*_tt*": [dir::macros/sram_demo.lib]}                       # Liberty views by corner pattern
+#     sdf: {}                                                           # SDF views by corner pattern
+#     spice: []                                                         # SPICE netlists
+#     json_h: null                                                      # Optional Yosys JSON header
+# EXTRA_LEFS: null                                                      # Additional LEF files to load whenever LEFs are loaded. [type: list[Path] | null (default: null); steps: Common]
+# EXTRA_GDS: null                                                       # Specifies GDS files of pre-hardened macros used in the current design, used during tape-out. [type: list[Path] | null (default: null); steps: Common; aliases: EXTRA_GDS_FILES]
+# EXTRA_LIBS: null                                                      # Specifies LIB files of pre-hardened macros used in the current design, used during timing analyses (and during parasitics-based STA as a fallback). These are loaded indiscriminately for all timing corners. [type: list[Path] | null (default: null); steps: Common]
+# EXTRA_CDLS: null                                                      # Specifies miscellaneous CDL netlists to be loaded indiscriminately whenever CDL netlists are loaded. [type: list[Path] | null (default: null); steps: Common]
+# EXTRA_SPICE_MODELS: null                                              # Specifies miscellaneous SPICE models to be loaded indiscriminately whenever SPICE models are loaded. [type: list[Path] | null (default: null); steps: Common]
+EXTRA_VERILOG_MODELS:                                                   # Extra synthesis models. This project supplies the pad power pins via a black-box model tagged sta-blackbox for STA. [type: list[Path] | null (default: null); steps: Common; aliases: VERILOG_FILES_BLACKBOX]
+  - "dir::../../rtl/pads/sky130_pad_blackbox.sv"
+# EXTRA_SPEFS: null                                                     # Legacy macro parasitic views. Use MACROS for new configurations. [type: list[str | Path] | null (default: null); steps: OpenROAD.STAPrePNR, OpenROAD.STAPostPNR]
 
 # -----------------------------------------------------------------------------
-# 4. Synthesis (Yosys)
+# I/O pad library and pad ring
 # -----------------------------------------------------------------------------
-SYNTH_STRATEGY: "AREA 0"           # abc script preset: "AREA 0..3", "DELAY 0..4".
-                                   # AREA 0 is the smallest area for this design;
-                                   # DELAY 4 buys speed at extra area/runtime.
-SYNTH_HIERARCHY_MODE: flatten       # flatten | deferred_flatten | keep. Flattening
-                                   # gives the placer a single flat netlist and the
-                                   # best QoR; "keep" helps hierarchical debug.
-SYNTH_SHARE_RESOURCES: true         # let yosys merge equivalent mux/adder logic
-SYNTH_SPLITNETS: true              # split buses into single-bit nets (traceable)
 
-# Reference: synthesis knobs (defaults shown)
-# SYNTH_AUTONAME: false            # readable but very long instance names
-# SYNTH_ABC_BUFFERING: false       # abc buffering during mapping
-# SYNTH_SIZING: false              # abc gate sizing instead of buffering
-# SYNTH_ABC_DFF: false             # pass DFFs through abc (may drop clones)
-# SYNTH_ABC_USE_MFS3: false        # experimental SAT remap, better PPA sometimes
-# SYNTH_ABC_AREA_USE_NF: false     # experimental area-mapper replacement
-# SYNTH_ABC_LEGACY_REFACTOR: false # use abc `refactor` instead of `drf -l`
-# SYNTH_ABC_LEGACY_REWRITE: false  # use abc `rewrite` instead of `drw -l`
-# SYNTH_DIRECT_WIRE_BUFFERING: true   # buffer directly connected wires
-# SYNTH_ADDER_TYPE: YOSYS          # YOSYS | FA | RCA | CSA for $add/$sub
-# SYNTH_MUL_BOOTH: false           # run yosys `booth` (multipliers only)
-# SYNTH_TIE_UNDEFINED: low         # tie x/undriven nets low (high | null)
-# SYNTH_CHECKS_ALLOW_TRISTATE: true   # tolerate multi-driver tri-state nets
-# SYNTH_WRITE_NOATTR: true         # strip Verilog attributes from netlists
-# SYNTH_NORMALIZE_SINGLE_BIT_VECTORS: true  # [0:0] vectors become plain wires
-# SYNTH_EXTRA_MAPPING_FILE: null   # extra techmap applied after `synth`
-# SYNTH_CORNER: null               # corner used for synthesis timing
-# SYNTH_LATCH_MAP / SYNTH_TRISTATE_MAP / SYNTH_FA_MAP / SYNTH_RCA_MAP /
-# SYNTH_CSA_MAP: PDK-supplied     # techmap files from the SCL config.tcl
-# SYNTH_CLOCKGATE_MIN_WIDTH: null  # auto clock-gate FF groups of >= N cells
-# SYNTH_CLOCKGATE_POSEDGE_ICG / SYNTH_CLOCKGATE_NEGEDGE_ICG: null
-#                                   # {cell}/{enable}/{clk}/{gated clk}
-# YOSYS_LOG_LEVEL: ALL            # ALL | WARNING | ERROR
-# SYNTH_SHOW: false               # write a graphviz .dot of the netlist
-
-# -----------------------------------------------------------------------------
-# 5. Floorplan (die/core size, margins, IO pins)
-# -----------------------------------------------------------------------------
-FP_SIZING: relative        # relative: die derived from cell area + util;
-                           # absolute: die from DIE_AREA (see recipe at the end)
-FP_CORE_UTIL: 35           # %; low utilisation, because a teaching design cares
-                           # more about clean routing than about area
-FP_ASPECT_RATIO: 1         # core height/width; 1 keeps the die square
-
-# Reference: floorplan knobs (defaults shown)
-# BOTTOM_MARGIN_MULT: 4           # core margin from the bottom, in site heights
-# TOP_MARGIN_MULT: 4              # core margin from the top, in site heights
-# LEFT_MARGIN_MULT: 12            # core margin from the left, in site widths
-# RIGHT_MARGIN_MULT: 12           # core margin from the right, in site widths
-# DIE_AREA: null                  # [x0, y0, x1, y1] in um; requires FP_SIZING:
-#                                 # absolute and must be paired with CORE_AREA
-# CORE_AREA: null                 # [x0, y0, x1, y1] in um; die minus margins
-# FP_TAPCELL_DIST: 13             # um between welltap columns [PDK: 13]
-# FP_PRUNE_THRESHOLD: null        # drop rows narrower than this (avoids islets)
-# FP_OBSTRUCTIONS: []             # hard blockages [llx, lly, urx, ury] in um;
-#                                 # no placement site is ever created here
-# PL_SOFT_OBSTRUCTIONS: []        # soft blockages: placer avoids, CTS may not
-# FP_TRACKS_INFO: null            # classic OpenROAD .tracks file override
-# FP_FLIP_SITES: []               # flip named sites vertically (mixed-height)
-# EXTRA_SITES: []                 # extra sites to build rows for
-# FP_TEMPLATE_MATCH_MODE: strict  # DEF-template pin matching: strict|permissive
-# FP_TEMPLATE_COPY_POWER_PINS: false  # copy power pins from the DEF template
-# FP_MACRO_HORIZONTAL_HALO: 10    # um of keep-out on each side of a macro
-# FP_MACRO_VERTICAL_HALO: 10      # um of keep-out above/below a macro
-
-# I/O pin placement: pins are spread automatically around the core edge.
-# Set IO_PIN_ORDER_CFG to a .cfg file when the pin order has to match a board
-# or a padring (that file takes over from the automatic placer).
-# IO_PIN_ORDER_CFG: dir::pin_order.cfg
-# Reference: IO pin geometry (PDK defaults in brackets)
-# IO_PIN_H_LAYER: met3           # metal for east/west (horizontal) pins [met3]
-# IO_PIN_V_LAYER: met2           # metal for north/south (vertical) pins  [met2]
-# IO_PIN_H_THICKNESS_MULT: 2      # pin thickness = 2 x layer min width
-# IO_PIN_V_THICKNESS_MULT: 2
-# IO_PIN_H_EXTENSION: 0           # um the pin sticks out of the die edge
-# IO_PIN_V_EXTENSION: 0
-# IO_PIN_H_LENGTH: null           # pin length; auto from min-area rules
-# IO_PIN_V_LENGTH: null
-# ERRORS_ON_UNMATCHED_IO: unmatched_design  # none | unmatched_design |
-#                                 # unmatched_config | both
+PAD_LEFS:                                                               # IO pad LEF file(s). [type: list[Path] | null (from PDK/library, null if unset); steps: Common]
+  - "pdk_dir::libs.ref/sky130_fd_io/lef/sky130_ef_io.lef"
+PAD_GDS:                                                                # IO pad GDS file(s). [type: list[Path] | null (from PDK/library, null if unset); steps: Common]
+  - "pdk_dir::libs.ref/sky130_fd_io/gds/sky130_fd_io.gds"
+  - "pdk_dir::libs.ref/sky130_fd_io/gds/sky130_ef_io.gds"
+  - "pdk_dir::libs.ref/sky130_fd_io/gds/sky130_ef_io__gpiov2_pad_wrapped.gds"
+  - "pdk_dir::libs.ref/sky130_fd_io/gds/sky130_ef_io__analog.gds"
+  - "pdk_dir::libs.ref/sky130_fd_io/gds/sky130_ef_io__connect_vcchib_vccd_and_vswitch_vddio_slice_20um.gds"
+PAD_VERILOG_MODELS:                                                     # Verilog model(s) for the IO pads. [type: list[Path] | null (from PDK/library, null if unset); steps: Common]
+  - "pdk_dir::libs.ref/sky130_fd_io/verilog/sky130_fd_io__blackbox_pp.v"
+  - "pdk_dir::libs.ref/sky130_fd_io/verilog/sky130_ef_io.v"
+# PAD_SPICE_MODELS: null                                                # SPICE model(s) for the IO pads. [type: list[Path] | null (from PDK/library, null if unset); steps: Common]
+PAD_CDLS:                                                               # A circuit-design language view of the io pad library. [type: list[Path] | null (from PDK/library, null if unset); steps: Common]
+  - "pdk_dir::libs.ref/sky130_fd_io/cdl/sky130_ef_io.cdl"
+PAD_LIBS:                                                               # Pad Liberty files by IPVT corner pattern. Match DEFAULT_CORNER exactly once. The patterns below share each PVT view across the RC corners. [type: dict[str, list[Path]] | null (from PDK/library, null if unset); steps: Common]
+  "*_tt_025C_1v80":
+    - "pdk_dir::libs.ref/sky130_fd_io/lib/sky130_ef_io__gpiov2_pad_wrapped_tt_tt_025C_1v80_3v30.lib"
+    - "pdk_dir::libs.ref/sky130_fd_io/lib/sky130_ef_io__vccd_lvc_clamped_pad_tt_025C_1v80_3v30_3v30.lib"
+    - "pdk_dir::libs.ref/sky130_fd_io/lib/sky130_ef_io__vssd_lvc_clamped_pad_tt_025C_1v80_3v30.lib"
+    - "pdk_dir::libs.ref/sky130_fd_io/lib/sky130_ef_io__vddio_hvc_clamped_pad_tt_025C_1v80_3v30_3v30.lib"
+    - "pdk_dir::libs.ref/sky130_fd_io/lib/sky130_ef_io__vssio_hvc_clamped_pad_tt_025C_1v80_3v30_3v30.lib"
+  "*_ss_100C_1v60":
+    - "pdk_dir::libs.ref/sky130_fd_io/lib/sky130_ef_io__gpiov2_pad_wrapped_ss_ss_100C_1v60_3v00.lib"
+    - "pdk_dir::libs.ref/sky130_fd_io/lib/sky130_ef_io__vccd_lvc_clamped_pad_ss_100C_1v60_3v00_3v00.lib"
+    - "pdk_dir::libs.ref/sky130_fd_io/lib/sky130_ef_io__vssd_lvc_clamped_pad_ss_100C_1v60_3v00.lib"
+    - "pdk_dir::libs.ref/sky130_fd_io/lib/sky130_ef_io__vddio_hvc_clamped_pad_ss_100C_1v60_3v00_3v00.lib"
+    - "pdk_dir::libs.ref/sky130_fd_io/lib/sky130_ef_io__vssio_hvc_clamped_pad_ss_100C_1v60_3v00_3v00.lib"
+  "*_ff_n40C_1v95":
+    - "pdk_dir::libs.ref/sky130_fd_io/lib/sky130_ef_io__gpiov2_pad_wrapped_ff_ff_n40C_1v95_5v50.lib"
+    - "pdk_dir::libs.ref/sky130_fd_io/lib/sky130_ef_io__vccd_lvc_clamped_pad_ff_n40C_1v95_5v50_5v50.lib"
+    - "pdk_dir::libs.ref/sky130_fd_io/lib/sky130_ef_io__vssd_lvc_clamped_pad_ff_n40C_1v95_5v50.lib"
+    - "pdk_dir::libs.ref/sky130_fd_io/lib/sky130_ef_io__vddio_hvc_clamped_pad_ff_n40C_1v95_5v50_5v50.lib"
+    - "pdk_dir::libs.ref/sky130_fd_io/lib/sky130_ef_io__vssio_hvc_clamped_pad_ff_n40C_1v95_5v50_5v50.lib"
+PAD_CFG: "dir::pad_cfg.tcl"                                             # Pad-ring Tcl override. The local script handles the required sky130 R180 pad rotations. [type: Path | null (default: null); steps: OpenROAD.PadRing]
+PAD_FAKE_SITES:                                                         # Synthetic placement sites by name and [width, height]. Supply these when the pad LEF omits the sites. [type: dict[str, tuple[Decimal, Decimal]] | null (units: µm, from PDK/library, null if unset); steps: Common]
+  "sky130_io": [1.0, 200.0]
+  "sky130_io_corner": [200.0, 204.0]
+PAD_SITE_NAME: "sky130_io"                                              # Site name for edge pad rows. [type: str | null (from PDK/library, null if unset); steps: Common]
+PAD_CORNER_SITE_NAME: "sky130_io_corner"                                # Site name for corner pads. [type: str | null (from PDK/library, null if unset); steps: Common]
+PAD_EDGE_SPACING: 0                                                     # Distance from the padring to the die boundary. Used to account for the sealring when placing the pads. [type: Decimal | null (units: µm, from PDK/library, fallback: 0); steps: Common]
+PAD_CORNER:                                                             # The pad corner cell. [type: list[str] | null (from PDK/library, null if unset); steps: Common]
+  - "sky130_ef_io__corner_pad"
+PAD_FILLERS:                                                            # List of pad filler cells. [type: list[str] | null (from PDK/library, null if unset); steps: Common]
+  - "sky130_ef_io__com_bus_slice_20um"
+  - "sky130_ef_io__com_bus_slice_10um"
+  - "sky130_ef_io__com_bus_slice_5um"
+  - "sky130_ef_io__com_bus_slice_1um"
+PAD_PLACE_IO_TERMINALS:                                                 # Place I/O terminals for these master/pin combinations. [type: list[str] | null (from PDK/library, null if unset); steps: Common]
+  - "sky130_ef_io__gpiov2_pad_wrapped/PAD"
+  - "sky130_ef_io__vccd_lvc_clamped_pad/VCCD_PAD"
+  - "sky130_ef_io__vssd_lvc_clamped_pad/VSSD_PAD"
+  - "sky130_ef_io__vddio_hvc_clamped_pad/VDDIO_PAD"
+  - "sky130_ef_io__vssio_hvc_clamped_pad/VSSIO_PAD"
+PAD_SOUTH:                                                              # Pad instance names on the south pad row. [type: list[str] | null (default: null); steps: OpenROAD.PadRing]
+  - "u_pad_vssio"
+  - "u_pad_reset_n"
+  - "u_pad_clock"
+  - "u_pad_serial_rx"
+  - "u_pad_serial_tx"
+  - "u_pad_vddio"
+PAD_EAST:                                                               # Pad instance names on the east pad row. [type: list[str] | null (default: null); steps: OpenROAD.PadRing]
+  - "u_pad_rx_error"
+  - "u_pad_tx_busy"
+PAD_NORTH:                                                              # Pad instance names on the north pad row. [type: list[str] | null (default: null); steps: OpenROAD.PadRing]
+  - "u_pad_frame_busy"
+  - "u_pad_frame_done"
+PAD_WEST:                                                               # Pad instance names on the west pad row. [type: list[str] | null (default: null); steps: OpenROAD.PadRing]
+  - "u_pad_vccd"
+  - "u_pad_vssd"
+# PAD_BONDPAD_NAME: null                                                # Name of the bondpad cell, if empty, bondpads won't be placed. [type: str | null (from PDK/library, null if unset); steps: Common]
+# PAD_BONDPAD_OFFSETS: null                                             # Bond-pad [x, y] offset by pad master name or regular expression. [type: dict[str, tuple[Decimal, Decimal]] | null (units: µm, from PDK/library, null if unset); steps: Common]
+# PAD_BONDPAD_WIDTH: null                                               # Width of the bondpad. [type: Decimal | null (units: µm, from PDK/library, null if unset); steps: Common]
+# PAD_BONDPAD_HEIGHT: null                                              # Height of the bondpad. [type: Decimal | null (units: µm, from PDK/library, null if unset); steps: Common]
 
 # -----------------------------------------------------------------------------
-# 6. Placement (global + detailed)
+# Clocks, constraints, timing corners, and wire RC
 # -----------------------------------------------------------------------------
-PL_TARGET_DENSITY_PCT: 40  # %; 40 % target density. (LibreLane <= 2.x called
-                           # this PL_TARGET_DENSITY and expected 0.40; 3.x takes
-                           # a percentage and converts the old key for you.)
 
-# Reference: placement knobs (defaults shown)
-# PL_ROUTABILITY_DRIVEN: true     # let the placer optimise for routability
-# PL_TIMING_DRIVEN: false         # timing-driven global placement (slower)
-# PL_SKIP_INITIAL_PLACEMENT: false
-# PL_WIRE_LENGTH_COEF: 0.25       # initial wirelength weight; lower = shorter
-# PL_OPTIMIZE_MIRRORING: true     # mirror cells during detailed placement
-# PL_MAX_DISPLACEMENT_X: 500      # um an instance may move in detailed placement
-# PL_MAX_DISPLACEMENT_Y: 100
-# GPL_CELL_PADDING: 0             # sites of padding around cells [PDK: 0]
-# DPL_CELL_PADDING: 0             # must be <= global-placement padding
-# PL_MIN_PHI_COEFFICIENT: null    # lower bound on GPL mu_k (if GPL diverges)
-# PL_MAX_PHI_COEFFICIENT: null    # upper bound on GPL mu_k
-# PL_KEEP_RESIZE_BELOW_OVERFLOW: null  # keep resizer edits once overflow < X
-# RSZ_DONT_TOUCH_RX: "$^"         # regex of nets/instances the resizer ignores
-# RSZ_DONT_TOUCH_LIST: []         # explicit don't-touch list
-# MANUAL_GLOBAL_PLACEMENTS: {}    # instance -> [x, y] pre-placement hints
-
-# -----------------------------------------------------------------------------
-# 7. Clock tree synthesis (OpenROAD CTS)
-# -----------------------------------------------------------------------------
-# Defaults are already right for a design this small: one root buffer, an H-tree,
-# no wire-length cap. Explicit values only matter when skew or power is critical.
-# Reference: CTS knobs (defaults / PDK values shown)
-# CTS_ROOT_BUFFER: sky130_fd_sc_hd__clkbuf_16      # buffer at the tree root
-# CTS_CLK_BUFFERS: [sky130_fd_sc_hd__clkbuf_8, sky130_fd_sc_hd__clkbuf_4,
-#                   sky130_fd_sc_hd__clkbuf_2]     # allowed tree buffers
-# CTS_SINK_CLUSTERING_ENABLE: true    # pre-cluster sinks before building H-tree
-# CTS_SINK_CLUSTERING_SIZE: null      # max sinks per cluster (auto when null)
-# CTS_SINK_CLUSTERING_MAX_DIAMETER: null
-# CTS_MACRO_CLUSTERING_SIZE: null
-# CTS_MACRO_CLUSTERING_MAX_DIAMETER: null
-# CTS_BALANCE_LEVELS: null            # equalise depth across non-FF cells
-# CTS_CLK_MAX_WIRE_LENGTH: 0          # um; 0 = no limit
-# CTS_DISTANCE_BETWEEN_BUFFERS: 0     # um; 0 = no forced spacing
-# CTS_APPLY_NDR: half                 # 2x spacing NDR: none|root_only|half|full
-# CTS_MAX_CAP: 1.53169                # pF cap limit used for characterisation
-# CTS_MAX_SLEW: null                  # ns slew limit (from liberty when null)
-# CTS_SINK_BUFFER_MAX_CAP_DERATE_PCT: null   # 100 = no derating
-# CTS_DELAY_BUFFER_DERATE_PCT: null
-# CTS_OBSTRUCTION_AWARE: null         # keep clock buffers off blockages
-# CTS_DISABLE_POST_PROCESSING: false  # skip outlier-sink cleanup
-# CTS_CORNERS: null                   # per-step override of PNR_CORNERS
+CLOCK_PORT: "clock_i"                                                   # The name(s) of the design's clock port(s). [type: null | str | list[str] (default: null); steps: Common]
+CLOCK_PERIOD: 20.0                                                      # Clock period. The project uses 20 ns (50 MHz). [type: Decimal (units: ns, default: 10.0); steps: Common]
+# CLOCK_NET: null                                                       # The name of the net input to root clock buffer. If unset, it is presumed to be equal to CLOCK_PORT. [type: null | str | list[str] (default: null); steps: Common]
+CLOCK_TRANSITION_CONSTRAINT: 0.15                                       # A value for the clock transition/slew for timing analysis. [type: Decimal (units: ns, from PDK/library, required); steps: Common; aliases: SYNTH_CLOCK_TRANSITION]
+CLOCK_UNCERTAINTY_CONSTRAINT: 0.25                                      # A value for the clock uncertainty/jitter for timing analysis. [type: Decimal (units: ns, from PDK/library, required); steps: Common; aliases: SYNTH_CLOCK_UNCERTAINTY]
+MAX_TRANSITION_CONSTRAINT: 0.75                                         # Maximum slew for synthesis and CTS. Unset values use 10% of CLOCK_PERIOD, capped by DEFAULT_MAX_TRAN when present. [type: Decimal | null (units: ns, from PDK/library, null if unset); steps: Common; aliases: SYNTH_MAX_TRAN]
+# DEFAULT_MAX_TRAN: null                                                # The default maximum transition value used in Synthesis and CTS. A minimum of 0.1 * CLOCK_PERIOD and this variable, if defined, is used. [type: Decimal | null (units: ns, from PDK/library, null if unset); steps: Common]
+MAX_CAPACITANCE_CONSTRAINT: 0.2                                         # Maximum load capacitance. An unset SDC constraint falls back to Liberty. [type: Decimal | null (units: pF, from PDK/library, null if unset); steps: Common]
+MAX_FANOUT_CONSTRAINT: 6                                                # The max load that the output ports can drive to be used as a constraint on Synthesis and CTS. [type: int (units: cells, from PDK/library, required); steps: Common; aliases: SYNTH_MAX_FANOUT]
+# OUTPUT_CAP_LOAD:                                                      # The capacitive load on the output ports. [type: Decimal (units: fF, from PDK/library, required); steps: Common; aliases: SYNTH_CAP_LOAD]
+# IO_DELAY_CONSTRAINT:                                                  # The percentage of the clock period used in the input/output delays. [type: Decimal (units: %, from PDK/library, required); steps: Common; aliases: IO_PCT]
+# TIME_DERATING_CONSTRAINT:                                             # A derating factor to multiply the path delays with. It specifies the upper and lower ranges of timing. [type: Decimal (units: %, from PDK/library, required); steps: Common; aliases: SYNTH_TIMING_DERATE]
+# FALLBACK_SDC:                                                         # A fallback SDC file for when a step-specific SDC file is not defined. [type: Path (default: bundled scripts/base.sdc); steps: Common; aliases: FALLBACK_SDC_FILE, BASE_SDC_FILE, SDC_FILE]
+# PNR_SDC_FILE: null                                                    # The SDC file used during all implementation (PnR) steps. [type: Path | null (default: null); steps: OpenROAD.*, (33, steps), Odb.DiodesOnPorts, Odb.HeuristicDiodeInsertion]
+# SIGNOFF_SDC_FILE: null                                                # The SDC file for STA during signoff. [type: Path | null (default: null); steps: OpenROAD.CheckSDCFiles, OpenROAD.STAPostPNR]
+# RCX_SDC_FILE: null                                                    # Specifies SDC file to be used for RCX-based STA, which can be different from the one used for implementation. [type: Path | null (default: null); steps: OpenROAD.RCX]
+# DEFAULT_CORNER:                                                       # The interconnect/process/voltage/temperature corner (IPVT) to use the characterized lib files compatible with by default. [type: str (from PDK/library, required); steps: Common]
+# STA_CORNERS:                                                          # List of fully qualified IPVT (Interconnect, transistor Process, Voltage, and Temperature) timing corners on which to conduct multi-corner static timing analysis. [type: list[str] (from PDK/library, required); steps: Common]
+# PNR_CORNERS: null                                                     # IPVT corners used during physical design. An unset value uses STA_CORNERS. [type: list[str] | null (from PDK/library, null if unset); steps: OpenROAD.*, (32, steps), Odb.DiodesOnPorts, Odb.HeuristicDiodeInsertion]
+# DEDUPLICATE_CORNERS: false                                            # Cull duplicate IPVT corners during PNR, i.e. corners that share the same set of lib files and values for LAYERS_RC and VIAS_R as another corner are not considered outside of STA. [type: bool (default: false); steps: OpenROAD.*, (32, steps), Odb.DiodesOnPorts, Odb.HeuristicDiodeInsertion]
+# SIGNAL_WIRE_RC_LAYERS: null                                           # Average the listed metal layers to estimate signal-wire RC. With more than two layers, include both preferred routing directions. [type: list[str] | null (from PDK/library, null if unset); steps: OpenROAD.*, (32, steps), Odb.DiodesOnPorts, Odb.HeuristicDiodeInsertion; aliases: WIRE_RC_LAYER, DATA_WIRE_RC_LAYER]
+# CLOCK_WIRE_RC_LAYERS: null                                            # Average the listed metal layers to estimate clock-wire RC. With more than two layers, include both preferred routing directions. [type: list[str] | null (from PDK/library, null if unset); steps: OpenROAD.*, (32, steps), Odb.DiodesOnPorts, Odb.HeuristicDiodeInsertion; aliases: CLOCK_WIRE_RC_LAYER]
+# LAYERS_RC: null                                                       # Used during PNR steps. Specific custom resistance and capacitance values for metal layers. For each IPVT corner, a mapping for each metal layer is provided. Each mapping describes custom resistance and capacitance values. Usage of wildcards for specifying IPVT corners is allowed. Units are resistance and capacitance per unit length as defined in the first lib file. [type: dict[str, dict[str, dict[str, Decimal]]] | null (from PDK/library, null if unset); steps: OpenROAD.*, (32, steps), Odb.DiodesOnPorts, Odb.HeuristicDiodeInsertion]
+# VIAS_R: null                                                          # Used during PNR steps. Specific custom resistance values for via layers. For each IPVT corner, a mapping for each via layer is provided. Each mapping describes custom resistance values. Usage of wildcards for specifying IPVT corners is allowed. Via resistance is per cut/via with units as defined in the first lib file. [type: dict[str, dict[str, dict[str, Decimal]]] | null (from PDK/library, null if unset); steps: OpenROAD.*, (32, steps), Odb.DiodesOnPorts, Odb.HeuristicDiodeInsertion]
+# STA_MACRO_PRIORITIZE_NL: true                                         # Prioritize the use of Netlists + SPEF files over LIB files if available for Macros. Useful if extraction was done using OpenROAD, where SPEF files are far more accurate. [type: bool (default: true); steps: OpenROAD.STAPrePNR, OpenROAD.STAPostPNR]
+# STA_EXTRA_CORNER_TCL_FILE: null                                       # Experimental: specifies an additional configuration.tcl file to be called during (PnR) steps. [type: Path | null (default: null); steps: OpenROAD.*, (32, steps), Odb.DiodesOnPorts, Odb.HeuristicDiodeInsertion]
+# STA_THREADS: null                                                     # The maximum number of STA corners to run in parallel. If unset, this will be equal to your machine's thread count. [type: int | null (default: null); steps: OpenROAD.STAPrePNR, OpenROAD.STAPostPNR, OpenROAD.RCX]
+# STA_MAX_VIOLATOR_COUNT: null                                          # Maximum number of violators to list in violator_list.rpt. [type: int | null (default: null); steps: OpenROAD.STAPrePNR, OpenROAD.STAPostPNR]
+# SET_RC_VERBOSE: false                                                 # Log set_rc commands for debugging. [type: bool (default: false); steps: OpenROAD.*, (32, steps), Odb.DiodesOnPorts, Odb.HeuristicDiodeInsertion]
+# TIMING_VIOLATION_CORNERS:                                             # List of wildcards matching IPVT corners to use during checking for timing violations. [type: list[str] (from PDK/library, required); steps: Checker.*, (4, steps); aliases: TIMING_VIOLATIONS_CORNERS]
+# SETUP_VIOLATION_CORNERS: null                                         # Fatal setup-check corner patterns. An unset value uses TIMING_VIOLATION_CORNERS. [type: list[str] | null (from PDK/library, null if unset); steps: Checker.SetupViolations]
+# HOLD_VIOLATION_CORNERS: ["*"]                                         # Fatal hold-check corner patterns. The default matches every corner. [type: list[str] | null (from PDK/library, fallback: ["*"]); steps: Checker.HoldViolations]
+# MAX_CAP_VIOLATION_CORNERS: [""]                                       # Fatal maximum-capacitance corner patterns. The default empty string matches no named corner. [type: list[str] | null (from PDK/library, fallback: [""]); steps: Checker.MaxCapViolations]
+# MAX_SLEW_VIOLATION_CORNERS: [""]                                      # Fatal maximum-slew corner patterns. The default empty string matches no named corner. [type: list[str] | null (from PDK/library, fallback: [""]); steps: Checker.MaxSlewViolations]
 
 # -----------------------------------------------------------------------------
-# 8. Power distribution network (PDN)
+# Yosys synthesis and ABC mapping
 # -----------------------------------------------------------------------------
-# Nothing to set: the sky130A PDK already defines rails on met1, straps on
-# met4/met5 and the pitch/width/offset numbers used below. Override only if you
-# need a different grid (see the reference block).
-# Reference: PDN knobs (PDK defaults shown)
-# PDN_ENABLE_RAILS: true          # met1 rails along every standard-cell row
-# PDN_MULTILAYER: true            # false = lower layer only (macro hardening)
-# PDN_VERTICAL_LAYER: met4        # vertical strap layer
-# PDN_HORIZONTAL_LAYER: met5      # horizontal strap layer
-# PDN_VWIDTH: 1.6                 # um strap width (vertical)
-# PDN_HWIDTH: 1.6                 # um strap width (horizontal)
-# PDN_VSPACING: 1.7               # um intra-pair spacing (vertical)
-# PDN_HSPACING: 1.7               # um intra-pair spacing (horizontal)
-# PDN_VPITCH: 153.6               # um distance between vertical strap pairs
-# PDN_HPITCH: 153.18              # um distance between horizontal strap pairs
-# PDN_VOFFSET: 16.32              # um first-strap offset from the core edge
-# PDN_HOFFSET: 16.65
-# PDN_RAIL_LAYER: met1            # layer carrying the row rails
-# PDN_RAIL_WIDTH: 0.48            # um rail width
-# PDN_RAIL_OFFSET: 0              # um rail offset inside the row
-# PDN_SKIPTRIM: false             # skip metal-stub trimming
-# PDN_EXTEND_TO: core_ring        # how far straps run (core_ring | boundary)
-# PDN_ENABLE_PINS: true           # promote straps to block pins
-# PDN_CORE_RING: false            # ring around the core (needed only with pads)
-# PDN_CORE_RING_VWIDTH/HWIDTH: 1.6
-# PDN_CORE_RING_VSPACING/HSPACING: 1.7
-# PDN_CORE_RING_VOFFSET/HOFFSET: 6
-# PDN_CORE_RING_CONNECT_TO_PADS: false
-# PDN_CORE_RING_ALLOW_OUT_OF_DIE: true
-# PDN_CORE_HORIZONTAL_LAYER / PDN_CORE_VERTICAL_LAYER: null  # fall back to above
-# PDN_HORIZONTAL_HALO: 10         # um keep-out around macros
-# PDN_VERTICAL_HALO: 10
-# PDN_CONNECT_MACROS_TO_GRID: true
-# PDN_MACRO_CONNECTIONS: []       # "<inst rx> <vdd net> <gnd net> <vdd pin> <gnd pin>"
-# PDN_ENABLE_GLOBAL_CONNECTIONS: true
-# PDN_CFG: null                   # fully custom pdngen config file
-# PDN_OBSTRUCTIONS: []            # [layer, llx, lly, urx, ury] before PDN
-# VDD_NETS / GND_NETS: PDK-derived # nets the grid is built on
-#                                   # (VPWR/VGND from VDD_PIN/GND_PIN here)
+
+SYNTH_STRATEGY: "DELAY 0"                                               # ABC mapping preset. AREA presets target area and DELAY presets target delay. DELAY 0 still runs built-in logic optimization and technology mapping. [type: AREA 0 | AREA 1 | AREA 2 | AREA 3 | DELAY 0 | DELAY 1 | DELAY 2 | DELAY 3 | DELAY 4 (default: "AREA 0"); steps: Yosys.Synthesis, Yosys.Resynthesis, Yosys.VHDLSynthesis]
+SYNTH_HIERARCHY_MODE: "flatten"                                         # Flatten before mapping, flatten after mapping, or keep hierarchy. With Slang, also use --keep-hierarchy where needed. [type: flatten | deferred_flatten | keep (default: "flatten"); steps: Yosys.Synthesis, Yosys.Resynthesis, Yosys.VHDLSynthesis; aliases: SYNTH_NO_FLAT, SYNTH_ELABORATE_FLATTEN, SYNTH_FLAT_TOP]
+SYNTH_SHARE_RESOURCES: true                                             # Declared resource-sharing switch. The 3.0.17 Pyosys script runs share unconditionally. [type: bool (default: true); steps: Yosys.Synthesis, Yosys.Resynthesis, Yosys.VHDLSynthesis]
+SYNTH_SPLITNETS: true                                                   # Splits multi-bit nets into single-bit nets. Easier to trace but may not be supported by all tools. [type: bool (default: true); steps: Yosys.Synthesis, Yosys.Resynthesis, Yosys.VHDLSynthesis]
+# SYNTH_DIRECT_WIRE_BUFFERING: true                                     # Enables inserting buffer cells for directly connected wires. [type: bool (default: true); steps: Yosys.Synthesis, Yosys.Resynthesis, Yosys.VHDLSynthesis; aliases: SYNTH_BUFFER_DIRECT_WIRES]
+# SYNTH_AUTONAME: false                                                 # Generates names for netlist instances. This results in instance names that can be extremely long, but are more human-readable. [type: bool (default: false); steps: Yosys.Synthesis, Yosys.Resynthesis, Yosys.VHDLSynthesis]
+SYNTH_ABC_BUFFERING: false                                              # Enable ABC buffering and sizing in presets that honor this switch. AREA 3 and DELAY 4 include their own buffering and sizing commands. [type: bool (default: false); steps: Yosys.Synthesis, Yosys.Resynthesis, Yosys.VHDLSynthesis; aliases: SYNTH_BUFFERING]
+SYNTH_SIZING: false                                                     # Enable ABC gate sizing in presets that honor this switch when ABC buffering is off. AREA 3 and DELAY 4 include their own sizing commands. [type: bool (default: false); steps: Yosys.Synthesis, Yosys.Resynthesis, Yosys.VHDLSynthesis]
+SYNTH_ABC_DFF: false                                                    # Pass D flip-flops through ABC for optimization (e.g., eliminate identical flip-flops). [type: bool (default: false); steps: Yosys.Synthesis, Yosys.Resynthesis, Yosys.VHDLSynthesis]
+SYNTH_ABC_USE_MFS3: false                                               # Enable experimental SAT-based remapping in ABC presets that use the shared script branch. [type: bool (default: false); steps: Yosys.Synthesis, Yosys.Resynthesis, Yosys.VHDLSynthesis]
+# SYNTH_ABC_AREA_USE_NF: false                                          # Use &nf -R 1000 instead of amap in the applicable area-mapping branch. [type: bool (default: false); steps: Yosys.Synthesis, Yosys.Resynthesis, Yosys.VHDLSynthesis]
+# SYNTH_ABC_LEGACY_REFACTOR: false                                      # Replaces the ABC command `drf -l` with `refactor` which matches older versions of LibreLane but is more unstable. [type: bool (default: false); steps: Yosys.Synthesis, Yosys.Resynthesis, Yosys.VHDLSynthesis]
+# SYNTH_ABC_LEGACY_REWRITE: false                                       # Replaces the ABC command `drw -l` with `rewrite` which matches older versions of LibreLane but is more unstable. [type: bool (default: false); steps: Yosys.Synthesis, Yosys.Resynthesis, Yosys.VHDLSynthesis]
+# SYNTH_PARAMETERS: null                                                # Top-level Yosys parameter overrides in NAME=VALUE form. Match the testbench configuration when validating results. [type: list[str] | null (default: null); steps: Yosys.JsonHeader, Yosys.Synthesis, Yosys.EQY]
+# SYNTH_ELABORATE_ONLY: false                                           # Elaborate the design without technology mapping. Intended for structural designs. [type: bool (default: false); steps: Yosys.Synthesis, Yosys.Resynthesis, Yosys.VHDLSynthesis]
+# SYNTH_CHECKS_ALLOW_TRISTATE: true                                     # Ignore multiple-driver warnings if they are connected to tri-state buffers on a best-effort basis. [type: bool (default: true); steps: Yosys.Synthesis, Yosys.Resynthesis, Yosys.VHDLSynthesis]
+# SYNTH_ADDER_TYPE: "YOSYS"                                             # Adder type to which the $add and $sub operators are mapped to. Possible values are `YOSYS/FA/RCA/CSA`; where `YOSYS` refers to using Yosys internal adder definition, `FA` refers to full-adder structure, `RCA` refers to ripple carry adder structure, and `CSA` refers to carry select adder. [type: YOSYS | FA | RCA | CSA (default: "YOSYS"); steps: Yosys.Synthesis, Yosys.Resynthesis, Yosys.VHDLSynthesis]
+# SYNTH_MUL_BOOTH: false                                                # Runs the booth pass as part of synthesis: See https://yosyshq.readthedocs.io/projects/yosys/en/latest/cmd/booth.html. [type: bool (default: false); steps: Yosys.Synthesis, Yosys.Resynthesis, Yosys.VHDLSynthesis]
+# SYNTH_CORNER: null                                                    # A fully qualified IPVT corner to use during synthesis. If unspecified, the value for `DEFAULT_CORNER` from the PDK will be used. [type: str | null (from PDK/library, null if unset); steps: Yosys.*, (4, steps)]
+# SYNTH_DRIVING_CELL:                                                   # The cell to drive the input ports, used in synthesis and static timing analysis, in the format `{cell}/{port}`. [type: str (from PDK/library, required); steps: Common]
+# SYNTH_CLK_DRIVING_CELL: null                                          # The cell to drive the clock input ports, used in synthesis and static timing analysis, in the format `{cell}/{port}`. If not specified, `SYNTH_DRIVING_CELL` will be used. [type: str | null (from PDK/library, null if unset); steps: Common]
+# SYNTH_TIEHI_CELL:                                                     # Tie-high cell and output pin in cell/port form. [type: str (from PDK/library, required); steps: Common]
+# SYNTH_TIELO_CELL:                                                     # Tie-low cell and output pin in cell/port form. [type: str (from PDK/library, required); steps: Common]
+# SYNTH_BUFFER_CELL:                                                    # A buffer port to be used by yosys during synthesis: in the format `{cell}/{input_port}/{output_port}`. [type: str (from PDK/library, required); steps: Common]
+# SYNTH_TIE_UNDEFINED: "low"                                            # Map undefined values to logic low or high. Use null to leave them undriven. [type: high | low | null (default: "low"); steps: Yosys.Synthesis, Yosys.Resynthesis, Yosys.VHDLSynthesis]
+# SYNTH_EXTRA_MAPPING_FILE: null                                        # Additional Yosys techmap rules applied after generic synthesis. [type: Path | null (default: null); steps: Yosys.Synthesis, Yosys.Resynthesis, Yosys.VHDLSynthesis]
+# SYNTH_FA_MAP: null                                                    # File containing the full adder mapping for Yosys. [type: Path | null (from PDK/library, null if unset); steps: Yosys.*, (5, steps); aliases: FULL_ADDER_MAP]
+# SYNTH_RCA_MAP: null                                                   # File containing the ripple-carry adder mapping for Yosys. [type: Path | null (from PDK/library, null if unset); steps: Yosys.*, (5, steps); aliases: RIPPLE_CARRY_ADDER_MAP]
+# SYNTH_CSA_MAP: null                                                   # File containing the carry-select adder mapping for Yosys. [type: Path | null (from PDK/library, null if unset); steps: Yosys.*, (5, steps); aliases: CARRY_SELECT_ADDER_MAP]
+# SYNTH_LATCH_MAP: null                                                 # File containing the latch mapping for Yosys. [type: Path | null (from PDK/library, null if unset); steps: Yosys.*, (5, steps)]
+# SYNTH_TRISTATE_MAP: null                                              # File containing the tri-state buffer mapping for Yosys. [type: Path | null (from PDK/library, null if unset); steps: Yosys.*, (5, steps); aliases: TRISTATE_BUFFER_MAP]
+# SYNTH_KEEP_HIERARCHY_INSTANCES: null                                  # List of instances for which to set the 'keep_hierarchy' attribute. This variable only affects the design when 'flatten' is called through `SYNTH_HIERARCHY_MODE`. [type: list[str] | null (default: null); steps: Yosys.Synthesis, Yosys.Resynthesis, Yosys.VHDLSynthesis]
+# SYNTH_KEEP_HIERARCHY_MODULES: null                                    # List of modules for which to set the 'keep_hierarchy' attribute. This variable only affects the design when 'flatten' is called through `SYNTH_HIERARCHY_MODE`. [type: list[str] | null (default: null); steps: Yosys.Synthesis, Yosys.Resynthesis, Yosys.VHDLSynthesis]
+# SYNTH_KEEP_HIERARCHY_MIN_COST: null                                   # The 'keep_hierarchy' attribute on modules where the gate count is estimated to exceed the specified threshold. This prevents larger modules from being flattened. This variable only affects the design when 'flatten' is called through `SYNTH_HIERARCHY_MODE`. [type: int | null (default: null); steps: Yosys.Synthesis, Yosys.Resynthesis, Yosys.VHDLSynthesis]
+# SYNTH_CLOCKGATE_MIN_WIDTH: null                                       # If set to a value, a group of flip-flops with size >= SYNTH_CLOCKGATE_MIN_WIDTH and an enable signal are clock-gated instead. [type: int | null (default: null); steps: Yosys.*, (4, steps); aliases: USE_LIGHTER]
+# SYNTH_CLOCKGATE_POSEDGE_ICG: null                                     # ICG for rising-edge flip-flops in cell/enable/clock/gated_clock form. [type: str | null (from PDK/library, null if unset); steps: Yosys.*, (4, steps)]
+# SYNTH_CLOCKGATE_NEGEDGE_ICG: null                                     # ICG for falling-edge flip-flops in cell/enable/clock/gated_clock form. [type: str | null (from PDK/library, null if unset); steps: Yosys.*, (4, steps)]
+# SYNTH_NORMALIZE_SINGLE_BIT_VECTORS: true                              # If true, vectors with the shape [0:0] are converted to normal wires in the netlist. If disabled, even one-width pins will be suffixed [0] in the layout when imported by most PnR tools. [type: bool (default: true); steps: Yosys.Synthesis, Yosys.Resynthesis, Yosys.VHDLSynthesis]
+# SYNTH_WRITE_NOATTR: true                                              # If true, Verilog-2001 attributes are omitted from output netlists. Some utilities do not support attributes. [type: bool (default: true); steps: Yosys.Synthesis, Yosys.Resynthesis, Yosys.VHDLSynthesis]
+# SYNTH_SHOW: false                                                     # Generate a Graphviz DOT file for the design. This will fail on a completely empty design. [type: bool (default: false); steps: Yosys.*, (4, steps)]
+YOSYS_LOG_LEVEL: "WARNING"                                              # Yosys subprocess log level. WARNING suppresses routine output and the startup banner. [type: ALL | WARNING | ERROR (default: "ALL"); steps: Yosys.*, (5, steps)]
 
 # -----------------------------------------------------------------------------
-# 9. Routing (global + detailed)
+# Floorplan, macro placement, and boundary pins
 # -----------------------------------------------------------------------------
-# Reference: routing knobs (defaults / PDK values shown)
-# GRT_ADJUSTMENT: 0.3             # 0..1 global-routing capacity derate
-# GRT_LAYER_ADJUSTMENTS: "0.99,0,0,0,0,0"   # per-layer derate [PDK]
-# GRT_OVERFLOW_ITERS: 50          # max iterations chasing the overflow target
-# GRT_ALLOW_CONGESTION: false     # allow congested routing (never for sign-off)
-# GRT_MACRO_EXTENSION: 0          # GCells of blockage added around macros
-# GRT_ANTENNA_REPAIR_ITERS: 3     # iterations of global antenna repair
-# GRT_ANTENNA_REPAIR_MARGIN: 10   # % over-fix margin for antenna repair
-# GRT_ANTENNA_REPAIR_JUMPER_ONLY: false   # repair with jumpers only
-# GRT_ANTENNA_REPAIR_DIODE_ONLY: false    # repair with diodes only
-# DRT_THREADS: null               # null = one thread per core
-# DRT_OPT_ITERS: 64               # TritonRoute optimisation iterations
-# DRT_ANTENNA_REPAIR_ITERS: 3     # detailed-routing antenna repair iterations
-# DRT_ANTENNA_REPAIR_MARGIN: 10
-# DRT_SAVE_SNAPSHOTS: false       # per-iteration ODB dump (debug, disk-heavy)
-# DRT_SAVE_DRC_REPORT_ITERS: null # write a DRC report every N iterations
-# RT_CLOCK_MIN_LAYER: met3        # lowest layer allowed for the clock net
-# RT_CLOCK_MAX_LAYER: met5        # highest layer allowed for the clock net
-# NON_DEFAULT_RULES: {}           # custom width/spacing/via rules
-# DRT_ASSIGN_NDR: {}              # net regex -> non-default rule name
-# ROUTING_OBSTRUCTIONS: []        # [layer, llx, lly, urx, ury] after placement
+
+FP_SIZING: "absolute"                                                   # Use explicit die and core geometry (absolute) or estimate the core size from cell area (relative). [type: absolute | relative (default: "relative"); steps: OpenROAD.Floorplan]
+DIE_AREA:                                                               # Die rectangle [x_min, y_min, x_max, y_max], including pad-ring space. [type: tuple[Decimal, Decimal, Decimal, Decimal] | null (units: µm, default: null); steps: Common, Magic.StreamOut]
+  - 0
+  - 0
+  - 900
+  - 900
+CORE_AREA:                                                              # Core rectangle [x_min, y_min, x_max, y_max] inside DIE_AREA. [type: tuple[Decimal, Decimal, Decimal, Decimal] | null (units: µm, default: null); steps: OpenROAD.Floorplan]
+  - 250
+  - 250
+  - 650
+  - 650
+FP_CORE_UTIL: 35                                                        # Core utilization percentage. [type: Decimal (units: %, default: 50); steps: OpenROAD.Floorplan, OpenROAD.GlobalPlacement, OpenROAD.GlobalPlacementSkipIO]
+FP_ASPECT_RATIO: 1                                                      # Core aspect ratio (height / width). [type: Decimal (default: 1); steps: OpenROAD.Floorplan]
+# BOTTOM_MARGIN_MULT: 4                                                 # The core margin, in multiples of site heights, from the bottom boundary. If `DIE_AREA` and `CORE_AREA` are set, this variable has no effect. [type: Decimal (default: 4); steps: OpenROAD.Floorplan]
+# TOP_MARGIN_MULT: 4                                                    # The core margin, in multiples of site heights, from the top boundary. If `DIE_AREA` and `CORE_AREA` are set, this variable has no effect. [type: Decimal (default: 4); steps: OpenROAD.Floorplan]
+# LEFT_MARGIN_MULT: 12                                                  # Core margin from the left boundary, in multiples of site widths. Ignored when both `DIE_AREA` and `CORE_AREA` are set. [type: Decimal (default: 12); steps: OpenROAD.Floorplan]
+# RIGHT_MARGIN_MULT: 12                                                 # Core margin from the right boundary, in multiples of site widths. Ignored when both `DIE_AREA` and `CORE_AREA` are set. [type: Decimal (default: 12); steps: OpenROAD.Floorplan]
+# PLACE_SITE:                                                           # The primary placement site in placement as specified in the technology LEF files, to generate the placement grid. [type: str (from PDK/library, required); steps: Common]
+# EXTRA_SITES: null                                                     # Add placement rows for sites beyond PLACE_SITE. Cells with declared alternate sites usually need no override. [type: list[str] | null (from PDK/library, null if unset); steps: OpenROAD.Floorplan]
+# FP_FLIP_SITES: null                                                   # Flip these sites vertically. Useful in niche alignment scenarios where single-height cells have ground at the south side and double-height cells have power at the south side, causing a short. In that situation, flipping the sites for single-height cells resolves the issue. [type: list[str] | null (from PDK/library, null if unset); steps: OpenROAD.Floorplan]
+# FP_OBSTRUCTIONS: null                                                 # Obstructions applied at floorplanning stage. Placement sites are never generated at these locations, which guarantees that it will remain empty throughout the entire flow. [type: list[tuple[Decimal, Decimal, Decimal, Decimal]] | null (units: µm, default: null); steps: OpenROAD.Floorplan]
+# PL_SOFT_OBSTRUCTIONS: null                                            # Soft placement blockages applied at the floorplanning stage. Areas that are soft-blocked will not be used by the initial placer, however, later phases such as buffer insertion or clock tree synthesis are still allowed to place cells in this area. [type: list[tuple[Decimal, Decimal, Decimal, Decimal]] | null (units: µm, default: null); steps: OpenROAD.Floorplan]
+# FP_PRUNE_THRESHOLD: null                                              # If specified, all rows smaller in width than this value will be removed. This helps avoid "islets" of cells that are hard to route and connect to PDNs. [type: Decimal | null (units: µm, from PDK/library, null if unset); steps: OpenROAD.CutRows]
+# FP_TAPCELL_DIST: null                                                 # The distance between tap cell columns. Must be specified if WELLTAP_CELL is specified. [type: Decimal | null (units: µm, from PDK/library, null if unset); steps: OpenROAD.TapEndcapInsertion]
+# FP_MACRO_HORIZONTAL_HALO: 10                                          # Specify the horizontal halo size around macros. [type: Decimal (units: µm, default: 10); steps: OpenROAD.TapEndcapInsertion, OpenROAD.CutRows; aliases: FP_TAP_HORIZONTAL_HALO]
+# FP_MACRO_VERTICAL_HALO: 10                                            # Specify the vertical halo size around macros. [type: Decimal (units: µm, default: 10); steps: OpenROAD.TapEndcapInsertion, OpenROAD.CutRows; aliases: FP_TAP_VERTICAL_HALO]
+# FP_TRACKS_INFO:                                                       # The classic OpenROAD `.tracks` file. Used by the floorplanner to generate tracks. [type: Path (from PDK/library, required); steps: OpenROAD.Floorplan; aliases: TRACKS_INFO_FILE]
+# FP_DEF_TEMPLATE: null                                                 # Points to the DEF file to be used as a template. [type: Path | null (default: null); steps: OpenROAD.IOPlacement, OpenROAD.GlobalPlacementSkipIO, Odb.ApplyDEFTemplate]
+# FP_TEMPLATE_MATCH_MODE: "strict"                                      # Require that the pin set of the DEF template and the design should be identical. In permissive mode, pins that are in the design and not in the template will be excluded, and vice versa. [type: strict | permissive (default: "strict"); steps: Odb.ApplyDEFTemplate]
+# FP_TEMPLATE_COPY_POWER_PINS: false                                    # Always copy all power pins from the DEF template to the design. [type: bool (default: false); steps: Odb.ApplyDEFTemplate]
+# MACRO_PLACEMENT_CFG: null                                             # This step will warn if this deprecated variable is used, as it indicates Macros are used without the new Macro object. [type: Path | null (default: null); steps: Yosys.EQY, Odb.ManualMacroPlacement]
+# IO_PIN_ORDER_CFG: null                                                # Path to a custom pin configuration file. [type: Path | null (default: null); steps: OpenROAD.IOPlacement, OpenROAD.GlobalPlacementSkipIO, Odb.CustomIOPlacement; aliases: FP_PIN_ORDER_CFG]
+# IO_PIN_PLACEMENT_MODE: "matching"                                     # Choose matching or simulated annealing. The legacy random_equidistant value resolves to matching with a warning. [type: matching | annealing | random_equidistant (default: "matching"); steps: OpenROAD.IOPlacement, OpenROAD.GlobalPlacementSkipIO; aliases: FP_PPL_MODE]
+# IO_EXCLUDE_PIN_REGION: null                                           # Pin placement exclusions in edge:* or edge:begin-end form. Edges are top, bottom, left, or right. An endpoint may be *. [type: list[str] | null (units: µm, default: null); steps: OpenROAD.IOPlacement]
+# IO_PIN_CORNER_AVOIDANCE: null                                         # The distance from each corner within which pin placement should be avoided. [type: Decimal | null (units: µm, default: null); steps: OpenROAD.IOPlacement]
+# IO_PIN_H_LAYER:                                                       # The metal layer on which to place horizontally-aligned (long side parallel with the horizon) pins alongside the east and west edges of the die. [type: str (from PDK/library, required); steps: OpenROAD.IOPlacement, Odb.CustomIOPlacement; aliases: FP_IO_HLAYER]
+# IO_PIN_V_LAYER:                                                       # The metal layer on which to place vertically-aligned (long side perpendicular to the horizon) pins alongside the north and south edges of the die. [type: str (from PDK/library, required); steps: OpenROAD.IOPlacement, Odb.CustomIOPlacement; aliases: FP_IO_VLAYER]
+# IO_PIN_H_EXTENSION: 0                                                 # Extends the horizontal io pins outside of the die by the specified units. [type: Decimal (units: µm, default: 0); steps: OpenROAD.IOPlacement, Odb.CustomIOPlacement; aliases: FP_IO_HEXTEND]
+# IO_PIN_V_EXTENSION: 0                                                 # Extends the vertical io pins outside of the die by the specified units. [type: Decimal (units: µm, default: 0); steps: OpenROAD.IOPlacement, Odb.CustomIOPlacement; aliases: FP_IO_VEXTEND]
+# IO_PIN_H_LENGTH: null                                                 # The length of the pins with an east or west orientation. If unspecified by a PDK, OpenROAD will use whichever is higher of the following two values: (a) the pin width, or (b) the minimum value satisfying the minimum area constraint given the pin width. [type: Decimal | null (units: µm, from PDK/library, null if unset); steps: OpenROAD.IOPlacement, Odb.CustomIOPlacement; aliases: FP_IO_HLENGTH]
+# IO_PIN_V_LENGTH: null                                                 # The length of the pins with a north or south orientation. If unspecified by a PDK, OpenROAD will use whichever is higher of the following two values: (a) the pin width, or (b) the minimum value satisfying the minimum area constraint given the pin width. [type: Decimal | null (units: µm, from PDK/library, null if unset); steps: OpenROAD.IOPlacement, Odb.CustomIOPlacement; aliases: FP_IO_VLENGTH]
+# IO_PIN_H_THICKNESS_MULT: 2                                            # A multiplier for horizontal pin thickness. Base thickness is the pins layer min width. [type: Decimal (default: 2); steps: OpenROAD.IOPlacement, Odb.CustomIOPlacement; aliases: FP_IO_HTHICKNESS_MULT]
+# IO_PIN_V_THICKNESS_MULT: 2                                            # A multiplier for vertical pin thickness. Base thickness is the pins layer min width. [type: Decimal (default: 2); steps: OpenROAD.IOPlacement, Odb.CustomIOPlacement; aliases: FP_IO_VTHICKNESS_MULT]
+# IO_PIN_MIN_DISTANCE: null                                             # The minimum distance between two pins. The unit is microns or routing tracks, depending on whether IO_PIN_MIN_DISTANCE_IN_TRACKS is set. If unspecified by a PDK, OpenROAD will use the length of two routing tracks. [type: Decimal | null (units: µm or routing tracks, from PDK/library, null if unset); steps: OpenROAD.IOPlacement; aliases: FP_IO_MIN_DISTANCE]
+# IO_PIN_MIN_DISTANCE_IN_TRACKS: null                                   # Setting this variable to true allows IO_PIN_MIN_DISTANCE to be set in number of tracks instead of microns. [type: bool | null (from PDK/library, null if unset); steps: OpenROAD.IOPlacement]
+# ERRORS_ON_UNMATCHED_IO: "unmatched_design"                            # Select which mismatches fail pin placement: none, pins missing from the configuration, pins missing from the design, or both. [type: none | unmatched_design | unmatched_cfg | both (default: "unmatched_design"); steps: Odb.CustomIOPlacement; aliases: QUIT_ON_UNMATCHED_IO]
 
 # -----------------------------------------------------------------------------
-# 10. Resizer and design repair (timing / slew / cap fixing)
+# Placement and design repair
 # -----------------------------------------------------------------------------
-# Reference: repair + resizer knobs (defaults shown; the flow runs GPL repair and
-# post-CTS timing repair, and leaves the post-GRT variants switched off)
-# DESIGN_REPAIR_BUFFER_INPUT_PORTS: true    # buffer input ports
-# DESIGN_REPAIR_BUFFER_OUTPUT_PORTS: true   # buffer output ports
-# DESIGN_REPAIR_TIE_FANOUT: true             # repair tie-cell fanout
-# DESIGN_REPAIR_TIE_SEPARATION: false
-# DESIGN_REPAIR_MAX_WIRE_LENGTH: 0           # um; 0 = no wire-length buffering
-# DESIGN_REPAIR_MAX_SLEW_PCT: 20             # % over-fix margin on slew
-# DESIGN_REPAIR_MAX_CAP_PCT: 20              # % over-fix margin on cap
-# DESIGN_REPAIR_REMOVE_BUFFERS: false        # let OpenROAD re-buffer freely
-# GRT_DESIGN_REPAIR_RUN_GRT: true            # re-run GRT around the repair
-# GRT_DESIGN_REPAIR_MAX_WIRE_LENGTH: 0
-# GRT_DESIGN_REPAIR_MAX_SLEW_PCT: 10
-# GRT_DESIGN_REPAIR_MAX_CAP_PCT: 10
-# PL_RESIZER_SETUP_SLACK_MARGIN: 0.05        # ns of over-fix when fixing setup
-# PL_RESIZER_HOLD_SLACK_MARGIN: 0.1          # ns of over-fix when fixing hold
-# PL_RESIZER_SETUP_MAX_BUFFER_PCT: 50        # % of instances insertable
-# PL_RESIZER_HOLD_MAX_BUFFER_PCT: 50
-# PL_RESIZER_ALLOW_SETUP_VIOS: false         # never trade hold for setup
-# PL_RESIZER_SETUP_GATE_CLONING: true        # clone gates to fix setup
-# PL_RESIZER_SETUP_BUFFERING: true           # rebuffer / split loads
-# PL_RESIZER_SETUP_BUFFER_REMOVAL: true
-# PL_RESIZER_SETUP_REPAIR_TNS_PCT: null      # % of failing endpoints to fix
-# PL_RESIZER_SETUP_MAX_UTIL_PCT: null        # core-area budget for setup fixing
-# PL_RESIZER_HOLD_REPAIR_TNS_PCT: null
-# PL_RESIZER_HOLD_MAX_UTIL_PCT: null
-# PL_RESIZER_FIX_HOLD_FIRST: false           # experimental hold-first ordering
-# GRT_RESIZER_*: same semantics as PL_RESIZER_*, with smaller margins
-#                                 # (hold 0.05 ns, setup 0.025 ns)
-# GRT_RESIZER_RUN_GRT: true                  # re-run GRT after resizing
-# RSZ_CORNERS: null                          # resizer corner override
+
+PL_TARGET_DENSITY_PCT: 40                                               # The desired placement density of cells. If not specified, the value will be equal to (`FP_CORE_UTIL` + 5 * `GPL_CELL_PADDING` + 10). [type: Decimal | null (units: %, default: null); steps: OpenROAD.GlobalPlacement, OpenROAD.GlobalPlacementSkipIO; aliases: PL_TARGET_DENSITY]
+# GPL_CELL_PADDING:                                                     # Cell padding value (in sites) for global placement. The number will be integer divided by 2 and placed on both sides. [type: int (units: sites, from PDK/library, required); steps: OpenROAD.GlobalPlacement, OpenROAD.GlobalPlacementSkipIO, Odb.*, (4, steps)]
+# DPL_CELL_PADDING:                                                     # Cell padding value (in sites) for detailed placement. The number will be integer divided by 2 and placed on both sides. Should be <= global placement. [type: int (units: sites, from PDK/library, required); steps: OpenROAD.*, (11, steps), steps), Odb.*, (4]
+# PL_ROUTABILITY_DRIVEN: true                                           # Use routability-driven placement. [type: bool (default: true); steps: OpenROAD.GlobalPlacement]
+# PL_ROUTABILITY_OVERFLOW_THRESHOLD: null                               # Sets overflow threshold for routability mode. [type: Decimal | null (default: null); steps: OpenROAD.GlobalPlacement]
+# PL_TIMING_DRIVEN: false                                               # Use timing-driven placement. [type: bool (default: false); steps: OpenROAD.GlobalPlacement; aliases: PL_TIME_DRIVEN]
+# PL_KEEP_RESIZE_BELOW_OVERFLOW: null                                   # Only applicable when PL_TIMING_DRIVEN is enabled. When the overflow is below the set value, timing-driven iterations will retain the resizer changes instead of reverting them. Allowed values are 0 to 1. If not set, a nonzero default value from OpenROAD will be used. [type: Decimal | null (default: null); steps: OpenROAD.GlobalPlacement, OpenROAD.GlobalPlacementSkipIO]
+# PL_SKIP_INITIAL_PLACEMENT: false                                      # Run the initial placement pass. [type: bool (default: false); steps: OpenROAD.GlobalPlacement, OpenROAD.GlobalPlacementSkipIO]
+# PL_WIRE_LENGTH_COEF: 0.25                                             # Global placement initial wirelength coefficient. Decreasing the variable will modify the initial placement of the standard cells to reduce the wirelengths. [type: Decimal (default: 0.25); steps: OpenROAD.GlobalPlacement, OpenROAD.GlobalPlacementSkipIO; aliases: PL_WIRELENGTH_COEF]
+# PL_MIN_PHI_COEFFICIENT: null                                          # A lower bound on the µ_k variable in the GPL algorithm. Useful if global placement diverges. See https://openroad.readthedocs.io/en/latest/main/src/gpl/README.html. [type: Decimal | null (default: null); steps: OpenROAD.GlobalPlacement, OpenROAD.GlobalPlacementSkipIO]
+# PL_MAX_PHI_COEFFICIENT: null                                          # An upper bound on the µ_k variable in the GPL algorithm. Useful if global placement diverges. See https://openroad.readthedocs.io/en/latest/main/src/gpl/README.html. [type: Decimal | null (default: null); steps: OpenROAD.GlobalPlacement, OpenROAD.GlobalPlacementSkipIO]
+# PL_MAX_DISPLACEMENT_X: 500                                            # Specifies how far an instance can be moved along the X-axis when finding a site where it can be placed during detailed placement. [type: int (units: µm, default: 500); steps: OpenROAD.*, (11, steps), steps), Odb.*, (4]
+# PL_MAX_DISPLACEMENT_Y: 100                                            # Specifies how far an instance can be moved along the Y-axis when finding a site where it can be placed during detailed placement. [type: int (units: µm, default: 100); steps: OpenROAD.*, (11, steps), steps), Odb.*, (4]
+# PL_OPTIMIZE_MIRRORING: true                                           # Run an optimize_mirroring pass whenever detailed placement happens. This pass will mirror the cells whenever possible to optimize the design. [type: bool (default: true); steps: OpenROAD.*, (11, steps), steps), Odb.*, (4]
+# MANUAL_GLOBAL_PLACEMENTS: null                                        # Initial instance locations and orientations, before legalization. Example: {u_example: {location: [300, 310], orientation: N}}. [type: dict[str, Instance] | null (units: µm, default: null); steps: Odb.ManualGlobalPlacement]
+# RSZ_DONT_TOUCH_RX: "$^"                                               # A single regular expression designating nets or instances as "don't touch" by design repairs or resizer optimizations. [type: str (default: "$^"); steps: OpenROAD.*, (7, steps); aliases: UNBUFFER_NETS]
+# RSZ_DONT_TOUCH_LIST: null                                             # List of nets and instances as "don't touch" by design repairs or resizer optimizations. [type: list[str] | null (default: null); steps: OpenROAD.*, (7, steps)]
+# RSZ_CORNERS: null                                                     # Resizer step-specific override for PNR_CORNERS. [type: list[str] | null (default: null); steps: OpenROAD.*, (7, steps)]
+# DESIGN_REPAIR_BUFFER_INPUT_PORTS: true                                # Insert buffers on input ports when design repairs are run. [type: bool (default: true); steps: OpenROAD.RepairDesignPostGPL, OpenROAD.RepairDesign; aliases: PL_RESIZER_BUFFER_INPUT_PORTS]
+# DESIGN_REPAIR_BUFFER_OUTPUT_PORTS: true                               # Insert buffers on output ports when design repairs are run. [type: bool (default: true); steps: OpenROAD.RepairDesignPostGPL, OpenROAD.RepairDesign; aliases: PL_RESIZER_BUFFER_OUTPUT_PORTS]
+# DESIGN_REPAIR_TIE_FANOUT: true                                        # Repair tie cells fanout when design repairs are run. [type: bool (default: true); steps: OpenROAD.RepairDesignPostGPL, OpenROAD.RepairDesign; aliases: PL_RESIZER_REPAIR_TIE_FANOUT]
+# DESIGN_REPAIR_TIE_SEPARATION: false                                   # Allows tie separation when performing design repairs. [type: bool (default: false); steps: OpenROAD.RepairDesignPostGPL, OpenROAD.RepairDesign; aliases: PL_RESIZER_TIE_SEPERATION]
+# DESIGN_REPAIR_REMOVE_BUFFERS: false                                   # Invokes OpenROAD's remove_buffers command to remove buffers from synthesis, which gives OpenROAD more flexibility when buffering nets. [type: bool (default: false); steps: OpenROAD.RepairDesignPostGPL, OpenROAD.RepairDesign]
+# DESIGN_REPAIR_MAX_WIRE_LENGTH: 0                                      # The maximum wire length cap used by resizer to insert buffers during design repair. If set to 0, no buffers will be inserted. [type: Decimal (units: µm, default: 0); steps: OpenROAD.RepairDesignPostGPL, OpenROAD.RepairDesign; aliases: PL_RESIZER_MAX_WIRE_LENGTH]
+# DESIGN_REPAIR_MAX_CAP_PCT: 20                                         # A margin for the capacitances during design repair. [type: Decimal (units: %, default: 20); steps: OpenROAD.RepairDesignPostGPL, OpenROAD.RepairDesign; aliases: PL_RESIZER_MAX_CAP_MARGIN]
+# DESIGN_REPAIR_MAX_SLEW_PCT: 20                                        # A margin for the slews during design repair. [type: Decimal (units: %, default: 20); steps: OpenROAD.RepairDesignPostGPL, OpenROAD.RepairDesign; aliases: PL_RESIZER_MAX_SLEW_MARGIN]
+# GRT_DESIGN_REPAIR_RUN_GRT: true                                       # Enables running GRT before and after running resizer. [type: bool (default: true); steps: OpenROAD.RepairDesignPostGRT]
+# GRT_DESIGN_REPAIR_MAX_WIRE_LENGTH: 0                                  # The maximum wire length cap used by resizer to insert buffers during post-grt design repair. If set to 0, no buffers will be inserted. [type: Decimal (units: µm, default: 0); steps: OpenROAD.RepairDesignPostGRT; aliases: GLB_RESIZER_MAX_WIRE_LENGTH]
+# GRT_DESIGN_REPAIR_MAX_CAP_PCT: 10                                     # A margin for the capacitances during design post-grt repair. [type: Decimal (units: %, default: 10); steps: OpenROAD.RepairDesignPostGRT; aliases: GLB_RESIZER_MAX_CAP_MARGIN]
+# GRT_DESIGN_REPAIR_MAX_SLEW_PCT: 10                                    # A margin for the slews during post-grt design repair. [type: Decimal (units: %, default: 10); steps: OpenROAD.RepairDesignPostGRT; aliases: GLB_RESIZER_MAX_SLEW_MARGIN]
+# PL_RESIZER_SETUP_SLACK_MARGIN: 0.05                                   # A time margin for the slack when fixing setup violations. [type: Decimal (units: ns, default: 0.05); steps: OpenROAD.ResizerTimingPostCTS]
+# PL_RESIZER_HOLD_SLACK_MARGIN: 0.1                                     # Target hold slack for placement-stage repair. Positive values add margin beyond zero slack. [type: Decimal (units: ns, default: 0.1); steps: OpenROAD.ResizerTimingPostCTS]
+# PL_RESIZER_SETUP_MAX_BUFFER_PCT: 50                                   # A max number of buffers to insert to fix setup violations. This number is calculated as a percentage of the number of instances in the design. [type: Decimal (units: %, default: 50); steps: OpenROAD.ResizerTimingPostCTS; aliases: PL_RESIZER_SETUP_MAX_BUFFER_PERCENT]
+# PL_RESIZER_HOLD_MAX_BUFFER_PCT: 50                                    # A max number of buffers to insert to fix hold violations. This number is calculated as a percentage of the number of instances in the design. [type: Decimal (units: %, default: 50); steps: OpenROAD.ResizerTimingPostCTS; aliases: PL_RESIZER_HOLD_MAX_BUFFER_PERCENT]
+# PL_RESIZER_SETUP_MAX_UTIL_PCT: null                                   # The percentage of core area used during setup fixing. [type: Decimal | null (units: %, default: null); steps: OpenROAD.ResizerTimingPostCTS]
+# PL_RESIZER_HOLD_MAX_UTIL_PCT: null                                    # The percentage of core area used during hold fixing. [type: Decimal | null (units: %, default: null); steps: OpenROAD.ResizerTimingPostCTS]
+# PL_RESIZER_SETUP_REPAIR_TNS_PCT: null                                 # Percentage of violating endpoints to repair during setup fixing. [type: Decimal | null (units: %, default: null); steps: OpenROAD.ResizerTimingPostCTS]
+# PL_RESIZER_HOLD_REPAIR_TNS_PCT: null                                  # Percentage of violating endpoints to repair during hold fixing. [type: Decimal | null (units: %, default: null); steps: OpenROAD.ResizerTimingPostCTS]
+# PL_RESIZER_ALLOW_SETUP_VIOS: false                                    # Allows the creation of setup violations when fixing hold violations. Setup violations are less dangerous as they simply mean a chip may not run at its rated speed, however, chips with hold violations are essentially dead-on-arrival. [type: bool (default: false); steps: OpenROAD.ResizerTimingPostCTS]
+# PL_RESIZER_SETUP_GATE_CLONING: true                                   # Enables gate cloning when attempting to fix setup violations. [type: bool (default: true); steps: OpenROAD.ResizerTimingPostCTS; aliases: PL_RESIZER_GATE_CLONING]
+# PL_RESIZER_SETUP_BUFFERING: true                                      # Rebuffering and load splitting during setup fixing. [type: bool (default: true); steps: OpenROAD.ResizerTimingPostCTS]
+# PL_RESIZER_SETUP_BUFFER_REMOVAL: true                                 # Buffer removal transform during setup fixing. [type: bool (default: true); steps: OpenROAD.ResizerTimingPostCTS]
+# PL_RESIZER_FIX_HOLD_FIRST: false                                      # Experimental: attempt to fix hold violations before setup violations, which may lead to better timing results. [type: bool (default: false); steps: OpenROAD.ResizerTimingPostCTS]
+# GRT_RESIZER_RUN_GRT: true                                             # Gates running global routing after resizer steps. May be useful to disable for designs where global routing takes non-trivial time. [type: bool (default: true); steps: OpenROAD.ResizerTimingPostGRT]
+# GRT_RESIZER_SETUP_SLACK_MARGIN: 0.025                                 # A time margin for the slack when fixing setup violations. [type: Decimal (units: ns, default: 0.025); steps: OpenROAD.ResizerTimingPostGRT; aliases: GLB_RESIZER_SETUP_SLACK_MARGIN]
+# GRT_RESIZER_HOLD_SLACK_MARGIN: 0.05                                   # Target hold slack for post-global-route repair. Positive values add margin beyond zero slack. [type: Decimal (units: ns, default: 0.05); steps: OpenROAD.ResizerTimingPostGRT; aliases: GLB_RESIZER_HOLD_SLACK_MARGIN]
+# GRT_RESIZER_SETUP_MAX_BUFFER_PCT: 50                                  # A max number of buffers to insert to fix setup violations. This number is calculated as a percentage of the number of instances in the design. [type: Decimal (units: %, default: 50); steps: OpenROAD.ResizerTimingPostGRT; aliases: GLB_RESIZER_SETUP_MAX_BUFFER_PERCENT]
+# GRT_RESIZER_HOLD_MAX_BUFFER_PCT: 50                                   # A max number of buffers to insert to fix hold violations. This number is calculated as a percentage of the number of instances in the design. [type: Decimal (units: %, default: 50); steps: OpenROAD.ResizerTimingPostGRT; aliases: GLB_RESIZER_HOLD_MAX_BUFFER_PERCENT]
+# GRT_RESIZER_SETUP_MAX_UTIL_PCT: null                                  # The percentage of core area used during setup fixing. [type: Decimal | null (units: %, default: null); steps: OpenROAD.ResizerTimingPostGRT]
+# GRT_RESIZER_HOLD_MAX_UTIL_PCT: null                                   # The percentage of core area used during hold fixing. [type: Decimal | null (units: %, default: null); steps: OpenROAD.ResizerTimingPostGRT]
+# GRT_RESIZER_SETUP_REPAIR_TNS_PCT: null                                # Percentage of violating endpoints to repair during setup fixing. [type: Decimal | null (units: %, default: null); steps: OpenROAD.ResizerTimingPostGRT]
+# GRT_RESIZER_HOLD_REPAIR_TNS_PCT: null                                 # Percentage of violating endpoints to repair during hold fixing. [type: Decimal | null (units: %, default: null); steps: OpenROAD.ResizerTimingPostGRT]
+# GRT_RESIZER_ALLOW_SETUP_VIOS: false                                   # Allows setup violations when fixing hold. [type: bool (default: false); steps: OpenROAD.ResizerTimingPostGRT; aliases: GLB_RESIZER_ALLOW_SETUP_VIOS]
+# GRT_RESIZER_SETUP_GATE_CLONING: true                                  # Enables gate cloning when attempting to fix setup violations. [type: bool (default: true); steps: OpenROAD.ResizerTimingPostGRT; aliases: GRT_RESIZER_GATE_CLONING]
+# GRT_RESIZER_SETUP_BUFFERING: true                                     # Rebuffering and load splitting during setup fixing. [type: bool (default: true); steps: OpenROAD.ResizerTimingPostGRT]
+# GRT_RESIZER_SETUP_BUFFER_REMOVAL: true                                # Buffer removal transform during setup fixing. [type: bool (default: true); steps: OpenROAD.ResizerTimingPostGRT]
+# GRT_RESIZER_FIX_HOLD_FIRST: false                                     # Experimental: attempt to fix hold violations before setup violations, which may lead to better timing results. [type: bool (default: false); steps: OpenROAD.ResizerTimingPostGRT]
 
 # -----------------------------------------------------------------------------
-# 11. Static timing analysis
+# Clock tree synthesis
 # -----------------------------------------------------------------------------
-# Reference: STA knobs (defaults shown)
-# PNR_CORNERS: null               # corners used inside PnR; defaults to
-#                                 # STA_CORNERS (all nine sky130A corners)
-# STA_THREADS: null               # null = run one corner per core
-# STA_MAX_VIOLATOR_COUNT: null    # cap on lines in violator_list.rpt
-# SET_RC_VERBOSE: false           # echo every set_rc command (debug)
-# DEDUPLICATE_CORNERS: false      # collapse corners with identical libs+RC
-# SIGNAL_WIRE_RC_LAYERS: [met2]   # layers averaged for estimated signal RC
-# CLOCK_WIRE_RC_LAYERS: [met5]    # layers averaged for estimated clock RC
-# LAYERS_RC: {}                   # custom per-corner per-layer R and C
-# VIAS_R: {}                      # custom per-corner via resistance
-# STA_MACRO_PRIORITIZE_NL: true   # prefer macro netlist+SPEF over liberty
-# STA_EXTRA_CORNER_TCL_FILE: null # extra Tcl sourced in PnR/STA steps
-# TIMING_VIOLATION_CORNERS: ["*tt*"]  # base wildcard list for the timing
-#                                 # checkers (sky130A PDK value); the per-check
-#                                 # lists below override it
-# SETUP_VIOLATION_CORNERS: null   # null = use TIMING_VIOLATION_CORNERS
-# HOLD_VIOLATION_CORNERS: ["*"]   # every corner
-# MAX_CAP_VIOLATION_CORNERS: [""] # "" matches no corner, so the check falls
-#                                 # back to TIMING_VIOLATION_CORNERS
-# MAX_SLEW_VIOLATION_CORNERS: [""]
-# WIRE_LENGTH_THRESHOLD: null     # um; over this a wire-length warning fires
+
+# CTS_ROOT_BUFFER:                                                      # The cell inserted at the root of the clock tree. Used in CTS. [type: str (from PDK/library, required); steps: OpenROAD.CTS]
+# CTS_CLK_BUFFERS:                                                      # The list of clock buffer names or buffer name wildcards to be used in CTS. [type: list[str] (from PDK/library, required); steps: OpenROAD.CTS; aliases: CTS_CLK_BUFFER_LIST]
+# CTS_CORNERS: null                                                     # Clock tree synthesis step-specific override for PNR_CORNERS. [type: list[str] | null (default: null); steps: OpenROAD.CTS]
+# CTS_BALANCE_LEVELS: null                                              # Attempts to keep a similar number of levels in the clock tree across non-register cells (e.g., clock-gate or inverter). [type: bool | null (default: null); steps: OpenROAD.CTS]
+# CTS_SINK_CLUSTERING_ENABLE: true                                      # Enables pre-clustering of sinks to create one level of sub-tree before building the H-tree. Each cluster is driven by a buffer which becomes the end point of the H-tree structure. [type: bool (default: true); steps: OpenROAD.CTS]
+# CTS_SINK_CLUSTERING_SIZE: null                                        # The maximum number of sinks per cluster. [type: int | null (default: null); steps: OpenROAD.CTS]
+# CTS_SINK_CLUSTERING_MAX_DIAMETER: null                                # The maximum diameter of the sink cluster. [type: Decimal | null (units: µm, default: null); steps: OpenROAD.CTS]
+# CTS_MACRO_CLUSTERING_SIZE: null                                       # The maximum number of sinks per cluster for the macro tree. [type: int | null (default: null); steps: OpenROAD.CTS]
+# CTS_MACRO_CLUSTERING_MAX_DIAMETER: null                               # The maximum diameter of the sink cluster for the macro tree. [type: Decimal | null (units: µm, default: null); steps: OpenROAD.CTS]
+# CTS_CLK_MAX_WIRE_LENGTH: 0                                            # The maximum wire length on the clock net. [type: Decimal (units: µm, default: 0); steps: OpenROAD.CTS]
+# CTS_DISTANCE_BETWEEN_BUFFERS: 0                                       # The distance between buffers when creating the clock tree. [type: Decimal (units: µm, default: 0); steps: OpenROAD.CTS]
+# CTS_APPLY_NDR: "half"                                                 # Applies 2X spacing non-default rule to clock nets except leaf-level nets following some strategy. There are four strategy options: 'none', 'root_only', 'half', 'full'. [type: none | root_only | half | full (default: "half"); steps: OpenROAD.CTS]
+# CTS_MAX_CAP: null                                                     # Overrides the maximum capacitance CTS characterization will test. If omitted, the capacitance is extracted from the lib information of the buffers in CTS_CLK_BUFFERS. [type: Decimal | null (units: pF, default: null); steps: OpenROAD.CTS]
+# CTS_MAX_SLEW: null                                                    # Overrides the maximum transition time CTS characterization will test. If omitted, the slew is extracted from the lib information of the buffers in CTS_CLK_BUFFERS. [type: Decimal | null (units: ns, default: null); steps: OpenROAD.CTS]
+# CTS_SINK_BUFFER_MAX_CAP_DERATE_PCT: null                              # Controls automatic buffer selection. To favor strong(weak) drive strength buffers use a small(large) value. The value of 100 means no derating of max cap limit. [type: Decimal | null (units: %, default: null); steps: OpenROAD.CTS]
+# CTS_DELAY_BUFFER_DERATE_PCT: null                                     # This option balances latencies between macro cells and registers by inserting delay buffersThe value of 100 means all needed delay buffers are inserted. [type: Decimal | null (units: %, default: null); steps: OpenROAD.CTS]
+# CTS_OBSTRUCTION_AWARE: null                                           # Enables obstruction-aware buffering such that clock buffers are not placed on top of blockages or hard macros. This option may reduce legalizer displacement, leading to better latency, skew or timing QoR. [type: bool | null (default: null); steps: OpenROAD.CTS]
+# CTS_DISABLE_POST_PROCESSING: false                                    # Disable post cts processing for outlier sinks. [type: bool (default: false); steps: OpenROAD.CTS]
 
 # -----------------------------------------------------------------------------
-# 12. Parasitic extraction (RCX) and SPEF
+# Power distribution network
 # -----------------------------------------------------------------------------
-# Reference: extraction knobs (defaults shown)
-# RUN_SPEF_EXTRACTION: true       # OpenROAD RCX -> SPEF for post-layout STA
-# RCX_MERGE_VIA_WIRE_RES: true    # merge via resistance into wire resistance
-# RCX_RULESETS: PDK-derived       # corner -> OpenRCX rules file
-# RCX_SDC_FILE: null              # separate SDC for RCX-based STA
-# MAGIC_RCX_CTHRESH: 0.1          # fF; capacitance threshold for coupling
-# MAGIC_RCX_DO_CAPACITANCE: true  # extract distributed capacitance
-# MAGIC_RCX_DO_RESISTANCE: true   # extract distributed resistance
-# MAGIC_RCX_EXTRACT_STYLE: "ngspice()"   # lrlc (fast) .. hrhc (slow corner)
+
+# PDN_CFG: null                                                         # A custom PDN configuration file. If not provided, the default PDN config will be used. [type: Path | null (default: null); steps: OpenROAD.GeneratePDN; aliases: FP_PDN_CFG]
+# PDN_ENABLE_GLOBAL_CONNECTIONS: true                                   # Enables the creation of global connections in PDN generation. [type: bool (default: true); steps: OpenROAD.*, (33, steps), Odb.DiodesOnPorts, Odb.HeuristicDiodeInsertion; aliases: FP_PDN_ENABLE_GLOBAL_CONNECTIONS]
+# PDN_ENABLE_PINS: true                                                 # If specified, the power straps will be promoted to block pins. [type: bool (from PDK/library, fallback: true); steps: OpenROAD.GeneratePDN]
+# PDN_ENABLE_RAILS: true                                                # Enables the creation of rails in the power grid. [type: bool (default: true); steps: OpenROAD.GeneratePDN; aliases: FP_PDN_ENABLE_RAILS]
+# PDN_MULTILAYER: true                                                  # Build the PDN on multiple layers. false uses only the lower layer, suitable for a macro integrated into a larger design. [type: bool (default: true); steps: OpenROAD.GeneratePDN; aliases: FP_PDN_MULTILAYER, DESIGN_IS_CORE]
+# PDN_EXTEND_TO: "core_ring"                                            # Defines how far the stripes and rings extend. [type: core_ring | boundary (from PDK/library, fallback: "core_ring"); steps: OpenROAD.GeneratePDN]
+# PDN_RAIL_LAYER:                                                       # The metal layer used for PDN rails. [type: str (from PDK/library, required); steps: OpenROAD.GeneratePDN; aliases: FP_PDN_RAIL_LAYER, FP_PDN_RAILS_LAYER]
+# PDN_RAIL_WIDTH:                                                       # The width of PDN rails on the `PDN_RAIL_LAYER` layer. [type: Decimal (units: µm, from PDK/library, required); steps: OpenROAD.GeneratePDN; aliases: FP_PDN_RAIL_WIDTH]
+# PDN_RAIL_OFFSET:                                                      # The offset for the power distribution network rails for first metal layer. [type: Decimal (units: µm, from PDK/library, required); steps: OpenROAD.GeneratePDN; aliases: FP_PDN_RAIL_OFFSET]
+# PDN_VERTICAL_LAYER:                                                   # The vertical PDN layer. [type: str (from PDK/library, required); steps: OpenROAD.GeneratePDN; aliases: FP_PDN_VERTICAL_LAYER, FP_PDN_LOWER_LAYER]
+# PDN_VWIDTH:                                                           # The strap width for the vertical layer in generated power distribution networks. [type: Decimal (units: µm, from PDK/library, required); steps: OpenROAD.GeneratePDN; aliases: FP_PDN_VWIDTH]
+# PDN_VSPACING:                                                         # Intra-spacing (within a set) of vertical straps in generated power distribution networks. [type: Decimal (units: µm, from PDK/library, required); steps: OpenROAD.GeneratePDN; aliases: FP_PDN_VSPACING]
+# PDN_VPITCH:                                                           # Inter-distance (between sets) of vertical power straps in generated power distribution networks. [type: Decimal (units: µm, from PDK/library, required); steps: OpenROAD.GeneratePDN; aliases: FP_PDN_VPITCH]
+# PDN_VOFFSET:                                                          # Initial offset for sets of vertical power straps. [type: Decimal (units: µm, from PDK/library, required); steps: OpenROAD.GeneratePDN; aliases: FP_PDN_VOFFSET]
+# PDN_HORIZONTAL_LAYER:                                                 # The horizontal PDN layer. [type: str (from PDK/library, required); steps: OpenROAD.GeneratePDN; aliases: FP_PDN_HORIZONTAL_LAYER, FP_PDN_UPPER_LAYER]
+# PDN_HWIDTH:                                                           # The strap width for the horizontal layer in generated power distribution networks. [type: Decimal (units: µm, from PDK/library, required); steps: OpenROAD.GeneratePDN; aliases: FP_PDN_HWIDTH]
+# PDN_HSPACING:                                                         # Intra-spacing (within a set) of horizontal straps in generated power distribution networks. [type: Decimal (units: µm, from PDK/library, required); steps: OpenROAD.GeneratePDN; aliases: FP_PDN_HSPACING]
+# PDN_HPITCH:                                                           # Inter-distance (between sets) of horizontal power straps in generated power distribution networks. [type: Decimal (units: µm, from PDK/library, required); steps: OpenROAD.GeneratePDN; aliases: FP_PDN_HPITCH]
+# PDN_HOFFSET:                                                          # Initial offset for sets of horizontal power straps. [type: Decimal (units: µm, from PDK/library, required); steps: OpenROAD.GeneratePDN; aliases: FP_PDN_HOFFSET]
+# PDN_CORE_RING: false                                                  # Enables adding a core ring around the design. More details on the control variables in the PDK config documentation. [type: bool (default: false); steps: OpenROAD.GeneratePDN; aliases: FP_PDN_CORE_RING]
+# PDN_CORE_VERTICAL_LAYER: null                                         # The vertical PDN layer for the core ring. Falls back to `PDN_VERTICAL_LAYER` if undefined. [type: str | null (from PDK/library, null if unset); steps: OpenROAD.GeneratePDN]
+# PDN_CORE_HORIZONTAL_LAYER: null                                       # The horizontal PDN layer for the core ring. Falls back to `PDN_HORIZONTAL_LAYER` if undefined. [type: str | null (from PDK/library, null if unset); steps: OpenROAD.GeneratePDN]
+# PDN_CORE_RING_VWIDTH:                                                 # The width for the vertical layer in the core ring of generated power distribution networks. [type: Decimal (units: µm, from PDK/library, required); steps: OpenROAD.GeneratePDN; aliases: FP_PDN_CORE_RING_VWIDTH]
+# PDN_CORE_RING_HWIDTH:                                                 # The width for the horizontal layer in the core ring of generated power distribution networks. [type: Decimal (units: µm, from PDK/library, required); steps: OpenROAD.GeneratePDN; aliases: FP_PDN_CORE_RING_HWIDTH]
+# PDN_CORE_RING_VSPACING:                                               # The spacing for the vertical layer in the core ring of generated power distribution networks. [type: Decimal (units: µm, from PDK/library, required); steps: OpenROAD.GeneratePDN; aliases: FP_PDN_CORE_RING_VSPACING]
+# PDN_CORE_RING_HSPACING:                                               # The spacing for the horizontal layer in the core ring of generated power distribution networks. [type: Decimal (units: µm, from PDK/library, required); steps: OpenROAD.GeneratePDN; aliases: FP_PDN_CORE_RING_HSPACING]
+# PDN_CORE_RING_VOFFSET:                                                # The offset for the vertical layer in the core ring of generated power distribution networks. [type: Decimal (units: µm, from PDK/library, required); steps: OpenROAD.GeneratePDN; aliases: FP_PDN_CORE_RING_VOFFSET]
+# PDN_CORE_RING_HOFFSET:                                                # The offset for the horizontal layer in the core ring of generated power distribution networks. [type: Decimal (units: µm, from PDK/library, required); steps: OpenROAD.GeneratePDN; aliases: FP_PDN_CORE_RING_HOFFSET]
+# PDN_CORE_RING_CONNECT_TO_PADS: false                                  # If specified, the core side of the pad pins will be connected to the ring. [type: bool (from PDK/library, fallback: false); steps: OpenROAD.GeneratePDN]
+# PDN_CORE_RING_ALLOW_OUT_OF_DIE: true                                  # If specified, the ring shapes are allowed to be outside the die boundary. [type: bool (from PDK/library, fallback: true); steps: OpenROAD.GeneratePDN]
+# PDN_HORIZONTAL_HALO: 10                                               # The horizontal halo around the macros during power grid insertion. [type: Decimal (units: µm, default: 10); steps: OpenROAD.GeneratePDN; aliases: FP_PDN_HORIZONTAL_HALO]
+# PDN_VERTICAL_HALO: 10                                                 # The vertical halo around the macros during power grid insertion. [type: Decimal (units: µm, default: 10); steps: OpenROAD.GeneratePDN; aliases: FP_PDN_VERTICAL_HALO]
+# PDN_CONNECT_MACROS_TO_GRID: true                                      # Enables the connection of macros to the top level power grid. [type: bool (default: true); steps: OpenROAD.*, (33, steps), Odb.DiodesOnPorts, Odb.HeuristicDiodeInsertion; aliases: FP_PDN_ENABLE_MACROS_GRID]
+# PDN_MACRO_CONNECTIONS: null                                           # Explicit macro power connections in instance_regex vdd_net gnd_net vdd_pin gnd_pin form. [type: list[str] | null (default: null); steps: OpenROAD.*, (33, steps), Odb.DiodesOnPorts, Odb.HeuristicDiodeInsertion; aliases: FP_PDN_MACRO_HOOKS]
+# PDN_SKIPTRIM: false                                                   # Enables `-skip_trim` option during pdngen which skips the metal trim step, which attempts to remove metal stubs. [type: bool (default: false); steps: OpenROAD.GeneratePDN; aliases: FP_PDN_SKIPTRIM]
+# PDN_OBSTRUCTIONS: null                                                # Add routing obstructions to the design before PDN stage. If set to `None`, this step is skipped. Format of each obstruction item is a tuple of: layer name, llx, lly, urx, ury,. [type: list[tuple[str, Decimal, Decimal, Decimal, Decimal]] | null (units: µm, default: null); steps: Odb.AddPDNObstructions, Odb.RemovePDNObstructions]
+# VSRC_LOC_FILES: null                                                  # Map of power and ground nets to OpenROAD PSM location files. See this for more info. [type: dict[str, Path] | null (default: null); steps: OpenROAD.IRDropReport]
 
 # -----------------------------------------------------------------------------
-# 13. Stream-out, LEF, fill, DRC, LVS, XOR (sign-off)
+# Routing, antenna repair, and ECOs
 # -----------------------------------------------------------------------------
-# Defaults already produce GDS from Magic (primary) and KLayout (cross-check),
-# a LEF, fill, Magic DRC, KLayout DRC, XOR and Netgen LVS. Only the knobs that a
-# reader of this repo is likely to touch are listed with their real defaults.
-# Reference: GDS / LEF (defaults shown)
-# MAGIC_DEF_LABELS: false         # read DEF labels into Magic (try disabling
-#                                 # this first if LVS reports mismatches)
-# MAGIC_GDS_MERGE: true           # merge tiles into polygons (smaller GDS)
-# MAGIC_GDS_POLYGON_SUBCELLS: false
-# MAGIC_DEF_NO_BLOCKAGES: true    # ignore DEF blockages when reading
-# MAGIC_INCLUDE_GDS_POINTERS: false
-# MAGIC_LEF_WRITE_USE_GDS: false  # build LEF from GDS instead of abstract views
-# MAGIC_WRITE_FULL_LEF: false     # full shapes vs abstracted LEF
-# MAGIC_WRITE_LEF_PINONLY: false  # only labels become pins
-# MAGIC_ZEROIZE_ORIGIN: false     # shift the layout so its origin is (0, 0)
-# MAGIC_DISABLE_CIF_INFO: true
-# MAGIC_MACRO_STD_CELL_SOURCE: macro
-# MAGIC_CAPTURE_ERRORS: true      # abort on Magic's fatal-error pattern
-# MAGICRC / MAGIC_TECH / MAGIC_PDK_SETUP: PDK-supplied
-# KLAYOUT_CONFLICT_RESOLUTION: RenameCell   # GDS cell-name clash policy
-# Reference: fill / DRC / LVS / XOR (defaults shown)
-# MAGIC_FILLER_SCRIPT / MAGIC_FILLER_OPTIONS: PDK-supplied
-# KLAYOUT_FILLER_SCRIPT / KLAYOUT_FILLER_DEFINES: PDK-supplied
-# MAGIC_DRC_USE_GDS: true         # run Magic DRC on GDS (false = on DEF, faster
-#                                 # but LEF abstraction can hide real errors)
-# MAGIC_GDS_FLATGLOB: null        # flatten by glob to silence false positives
-# MAGIC_DRC_MAGLEFS: []           # abstract LEFs read as black boxes
-# MAGIC_EXT_USE_GDS: false        # SPICE from GDS (true) or DEF/LEF (false)
-# MAGIC_EXT_ABSTRACT: false       # transistor-level (false) or black-box SPICE
-# MAGIC_EXT_ABSTRACT_CELLS: []    # cells black-boxed during extraction
-# MAGIC_EXT_UNIQUE: all           # `extract unique` mode: all | none
-# MAGIC_EXT_SHORT_RESISTOR: false # add resistors on shorts (LVS workaround)
-# MAGIC_FEEDBACK_CONVERSION_THRESHOLD: 10000
-# NETGEN_SETUP: PDK-supplied      # Netgen LVS setup Tcl
-# LVS_INCLUDE_MARCO_NETLISTS: false   # (sic: upstream spelling) include macros
-# LVS_FLATTEN_CELLS: []           # cells flattened before comparison
-# LVS_IGNORE_CELLS: []            # cells ignored during comparison
-# KLAYOUT_XOR_THREADS: null       # null = one thread per core
-# KLAYOUT_XOR_IGNORE_LAYERS: ["81/14"]   # PDK: ignore the fill/blockage layer
-# KLAYOUT_XOR_TILE_SIZE: null     # tile size used to parallelise the XOR
-# IGNORE_DISCONNECTED_MODULES: [] # modules exempt from the disconnected check
-# HEURISTIC_ANTENNA_THRESHOLD: null   # um; heuristic diode-insertion threshold
-# DIODE_ON_PORTS: none            # none | in | out | inout: always diode I/Os
-# DIODE_PADDING: null             # extra width around diode cells
-# INSERT_ECO_BUFFERS: []          # manual ECO buffers
-# INSERT_ECO_DIODES: []           # manual ECO diodes
-# VSRC_LOC_FILES: {}              # power/ground source locations for IR drop
-# KLAYOUT_DRC_RUNSET / KLAYOUT_DRC_DEFINES: PDK-supplied
-# KLAYOUT_LVS_SCRIPT / KLAYOUT_LVS_OPTIONS: PDK-supplied (alternate LVS)
-# KLAYOUT_DENSITY_RUNSET / KLAYOUT_ANTENNA_RUNSET / KLAYOUT_SEALRING_SCRIPT:
-#                                 # PDK-supplied, used only by flows that run
-#                                 # density/antenna/sealring steps
+
+# RT_MIN_LAYER:                                                         # The lowest metal layer to route on. [type: str (from PDK/library, required); steps: Common]
+# RT_MAX_LAYER:                                                         # The highest metal layer to route on. [type: str (from PDK/library, required); steps: Common]
+# RT_CLOCK_MIN_LAYER: null                                              # The name of lowest layer to be used in routing the clock net. [type: str | null (default: null); steps: OpenROAD.*, (10, steps), steps), Odb.*, (4]
+# RT_CLOCK_MAX_LAYER: null                                              # The name of highest layer to be used in routing the clock net. [type: str | null (default: null); steps: OpenROAD.*, (10, steps), steps), Odb.*, (4]
+# GRT_ADJUSTMENT: 0.3                                                   # Reduction in the routing capacity of the edges between the cells in the global routing graph for all layers. Values range from 0 to 1. 1 = most reduction, 0 = least reduction. [type: Decimal (default: 0.3); steps: OpenROAD.*, (10, steps), steps), Odb.*, (4]
+# GRT_LAYER_ADJUSTMENTS:                                                # Layer-specific reductions in the routing capacity of the edges between the cells in the global routing graph, delimited by commas. Values range from 0 through 1. [type: list[Decimal] (from PDK/library, required); steps: OpenROAD.*, (10, steps), steps), Odb.*, (4]
+# GRT_OVERFLOW_ITERS: 50                                                # The maximum number of iterations waiting for the overflow to reach the desired value. [type: int (default: 50); steps: OpenROAD.*, (8, steps), steps), Odb.*, (4]
+# GRT_ALLOW_CONGESTION: false                                           # Allow congestion during global routing. [type: bool (default: false); steps: OpenROAD.*, (8, steps), steps), Odb.*, (4]
+# GRT_MACRO_EXTENSION: 0                                                # The number of GCells added to the blockages boundaries from macros. A GCell is typically defined in terms of Mx routing tracks. The default GCell size is 15 M3 pitches. [type: int (default: 0); steps: OpenROAD.*, (10, steps), steps), Odb.*, (4]
+# GRT_ANTENNA_REPAIR_ITERS: 3                                           # The maximum number of iterations for global antenna repairs. [type: int (default: 3); steps: OpenROAD.*, (8, steps), steps), Odb.*, (4; aliases: GRT_ANT_ITERS, GRT_ANTENNA_ITERS]
+# GRT_ANTENNA_REPAIR_MARGIN: 10                                         # The margin to over fix antenna violations. [type: int (units: %, default: 10); steps: OpenROAD.*, (8, steps), steps), Odb.*, (4; aliases: GRT_ANT_MARGIN, GRT_ANTENNA_MARGIN]
+# GRT_ANTENNA_REPAIR_JUMPER_ONLY: false                                 # Only use jumpers to fix antenna violations. Cannot be used in conjunction with GRT_ANTENNA_REPAIR_DIODE_ONLY. [type: bool (default: false); steps: OpenROAD.*, (8, steps), steps), Odb.*, (4]
+# GRT_ANTENNA_REPAIR_DIODE_ONLY: false                                  # Only use antenna diodes to fix antenna violations. Cannot be used in conjunction with GRT_ANTENNA_REPAIR_JUMPER_ONLY. [type: bool (default: false); steps: OpenROAD.*, (8, steps), steps), Odb.*, (4]
+# DRT_THREADS: null                                                     # The number of threads to be used in OpenROAD Detailed Routing. If unset, this will be equal to your machine's thread count. [type: int | null (default: null); steps: OpenROAD.DetailedRouting; aliases: ROUTING_CORES]
+# DRT_OPT_ITERS: 64                                                     # The maximum number of optimization iterations during Detailed Routing in TritonRoute. [type: int (default: 64); steps: OpenROAD.DetailedRouting]
+# DRT_ANTENNA_REPAIR_ITERS: 3                                           # The maximum number of iterations to run antenna repair. Set to a positive integer to attempt to repair antennas and then re-run DRT as appropriate. [type: int (default: 3); steps: OpenROAD.DetailedRouting]
+# DRT_ANTENNA_REPAIR_MARGIN: 10                                         # The margin to over fix antenna violations. [type: int (units: %, default: 10); steps: OpenROAD.DetailedRouting; aliases: DRT_ANTENNA_MARGIN]
+# DRT_ANTENNA_REPAIR_JUMPER_ONLY: false                                 # Only use jumpers to fix antenna violations. Cannot be used in conjunction with DRT_ANTENNA_REPAIR_DIODE_ONLY. [type: bool (default: false); steps: OpenROAD.DetailedRouting]
+# DRT_ANTENNA_REPAIR_DIODE_ONLY: false                                  # Only use antenna diodes to fix antenna violations. Cannot be used in conjunction with DRT_ANTENNA_REPAIR_JUMPER_ONLY. [type: bool (default: false); steps: OpenROAD.DetailedRouting]
+# DRT_SAVE_SNAPSHOTS: false                                             # Save an ODB snapshot per detailed-routing iteration for debugging. This increases disk use. [type: bool (default: false); steps: OpenROAD.DetailedRouting]
+# DRT_SAVE_DRC_REPORT_ITERS: null                                       # Write a DRC report every N iterations. If DRT_SAVE_SNAPSHOTS is enabled, there is an implicit default value of 1. [type: int | null (default: null); steps: OpenROAD.DetailedRouting]
+# NON_DEFAULT_RULES: null                                               # Named non-default routing rules. Specify width and spacing as layer/value pairs or single values, including quoted multipliers such as "*2". Set via to a list of permitted via names or null. [type: dict[str, NDR] | null (default: null); steps: OpenROAD.DetailedRouting]
+# DRT_ASSIGN_NDR: null                                                  # Assign named routing rules to net-name regular expressions, for example {"^clock_net$": "wide_clock"}. [type: dict[str, str] | null (default: null); steps: OpenROAD.DetailedRouting]
+# ROUTING_OBSTRUCTIONS: null                                            # Add routing obstructions to the design. If set to `None`, this step is skipped. Format of each obstruction item is a tuple of: layer name, llx, lly, urx, ury. [type: list[tuple[str, Decimal, Decimal, Decimal, Decimal]] | null (units: µm, default: null); steps: Odb.AddRoutingObstructions, Odb.RemoveRoutingObstructions; aliases: GRT_OBS]
+# WIRE_LENGTH_THRESHOLD: null                                           # A value above which wire lengths generate warnings. [type: Decimal | null (units: µm, from PDK/library, null if unset); steps: Checker.WireLength]
+# HEURISTIC_ANTENNA_THRESHOLD: null                                     # Manhattan distance threshold for heuristic antenna diode insertion. An unset value uses the inserter heuristic. [type: Decimal | null (units: µm, from PDK/library, null if unset); steps: Odb.FuzzyDiodePlacement, Odb.HeuristicDiodeInsertion]
+# DIODE_ON_PORTS: "none"                                                # Always insert diodes on ports with the specified polarities. [type: none | in | out | both (default: "none"); steps: Odb.PortDiodePlacement, Odb.DiodesOnPorts]
+# DIODE_PADDING: null                                                   # Diode cell padding; increases the width of diode cells during placement checks. [type: int | null (units: sites, default: null); steps: OpenROAD.*, (8, steps), steps), Odb.*, (4]
+# INSERT_ECO_BUFFERS: null                                              # Insert a buffer after a driver or before a sink. Each entry has target (instance/pin), buffer (cell name), and optional placement ([x, y] in µm). [type: list[ECOBuffer] | null (default: null); steps: Odb.InsertECOBuffers]
+# INSERT_ECO_DIODES: null                                               # Attach a diode to a sink. Each entry has target (instance/pin) and optional placement ([x, y] in µm). [type: list[ECODiode] | null (default: null); steps: Odb.InsertECODiodes]
 
 # -----------------------------------------------------------------------------
-# 14. Which steps run (gates for the whole Classic flow)
+# Parasitics, Magic, KLayout, and Netgen
 # -----------------------------------------------------------------------------
-RUN_EQY: false             # formal equivalence checking is skipped to keep the
-                           # first run short; flip to true once the flow and the
-                           # generated netlist are understood.
 
-# Reference: step gates and their defaults. Names ending in _REPAIR /
-# _RESIZER_TIMING / _DESIGN_REPAIR / _DIODE_INSERTION are the experimental ones.
-# RUN_LINTER: true                # Verilator lint + lint checkers
-# RUN_TAP_ENDCAP_INSERTION: true  # welltap + endcap cells
-# RUN_POST_GPL_DESIGN_REPAIR: true
-# RUN_POST_GRT_DESIGN_REPAIR: false   # experimental, can be slow
-# RUN_CTS: true                   # clock tree synthesis
-# RUN_POST_CTS_RESIZER_TIMING: true
-# RUN_POST_GRT_RESIZER_TIMING: false  # experimental, can be slow
-# RUN_HEURISTIC_DIODE_INSERTION: false
-# RUN_ANTENNA_REPAIR: true        # OpenROAD antenna repair
-# RUN_DRT: true                   # detailed routing (false = stop after GRT)
-# RUN_FILL_INSERTION: true
-# RUN_MCSTA: true                 # multi-corner post-PnR STA
-# RUN_SPEF_EXTRACTION: true       # RCX -> SPEF
-# RUN_IRDROP_REPORT: true
-# RUN_MAGIC_STREAMOUT: true       # primary GDSII
-# RUN_KLAYOUT_STREAMOUT: true     # second GDSII, for the XOR
-# RUN_MAGIC_WRITE_LEF: true
-# RUN_MAGIC_DRC: true
-# RUN_KLAYOUT_DRC: true
-# RUN_KLAYOUT_XOR: true           # Magic-vs-KLayout geometry diff
-# RUN_LVS: true                   # Netgen LVS
-# RUN_EQY: false                  # Yosys EQY formal equivalence (set above)
+# RCX_RULESETS:                                                         # Map of corner patterns to OpenRCX extraction rules. [type: dict[str, Path] (from PDK/library, required); steps: OpenROAD.RCX]
+# RCX_MERGE_VIA_WIRE_RES: true                                          # If enabled, the via and wire resistances will be merged. [type: bool (default: true); steps: OpenROAD.RCX]
+# PRIMARY_GDSII_STREAMOUT_TOOL:                                         # Select which tool supplies the final GDSII. [type: str (from PDK/library, required); steps: Common; aliases: PRIMARY_SIGNOFF_TOOL]
+# MAGICRC:                                                              # `.magicrc` file which is sourced before running magic in the flow. [type: Path (from PDK/library, required); steps: Magic.*, (6, steps); aliases: MAGIC_MAGICRC]
+# MAGIC_PDK_SETUP:                                                      # PDK-specific setup file sourced by `.magicrc`. [type: Path (from PDK/library, required); steps: Magic.*, (6, steps)]
+# MAGIC_TECH:                                                           # Magic tech file which, mainly, has DRC rules. [type: Path (from PDK/library, required); steps: Magic.*, (6, steps); aliases: MAGIC_TECH_FILE]
+MAGIC_CAPTURE_ERRORS: false                                             # Treat heuristically detected Magic errors as fatal. The teaching profiles leave this disabled for known sky130 pad import diagnostics. [type: bool (default: true); steps: Magic.*, (6, steps)]
+# MAGIC_DEF_LABELS: false                                               # Import DEF net labels from NETS and SPECIALNETS. Labels can affect LVS connectivity. [type: bool (default: false); steps: Magic.*, (6, steps)]
+# MAGIC_DEF_NO_BLOCKAGES: true                                          # If set to true, blockages in DEF files are ignored. Otherwise, they are read as sheets of metal by Magic. [type: bool (default: true); steps: Magic.*, (6, steps)]
+# MAGIC_DISABLE_CIF_INFO: true                                          # A flag to disable writing Caltech Intermediate Format (CIF) hierarchy and subcell array information to the GDSII file. [type: bool (default: true); steps: Magic.StreamOut; aliases: MAGIC_DISABLE_HIER_GDS]
+# MAGIC_DRC_USE_GDS: true                                               # Run the Magic DRC checks on GDS or not. If not, then the checks will be done on the DEF view of the design, which is a bit faster, but may be less accurate as some DEF/LEF elements are abstract. [type: bool (default: true); steps: Magic.DRC]
+# MAGIC_DRC_MAGLEFS: null                                               # List of pre-processed abstract LEF views for cells. They are read in before the design and act as blackboxes during DRC. [type: list[Path] | null (default: null); steps: Magic.DRC]
+# MAGIC_GDS_FLATGLOB: null                                              # Flatten cells by name pattern on input. May be used to avoid false positive DRC errors. The strings may use standard shell-type glob patterns, with * for any length string match, ? for any single character match, \ for special characters, and [] for matching character sets or ranges. [type: list[str] | null (default: null); steps: Magic.DRC]
+# MAGIC_GDS_MERGE: true                                                 # Merge connected tiles into polygons during GDS write. Per the Magic docs, this can shrink the output by up to 4x at the cost of slower output generation. [type: bool (default: true); steps: Magic.*, (6, steps)]
+# MAGIC_GDS_POLYGON_SUBCELLS: false                                     # Import non-Manhattan polygons into subcells to reduce same-plane polygon splitting. [type: bool (default: false); steps: Magic.*, (6, steps)]
+# MAGIC_INCLUDE_GDS_POINTERS: false                                     # Include GDS pointers in the generated mag files or not. [type: bool (default: false); steps: Magic.*, (6, steps)]
+# MAGIC_MACRO_STD_CELL_SOURCE: "macro"                                  # If set to PDK, magic will use the PDK definition of the STD cells for macros inside the design. Otherwise, the macro is completely treated as a blackbox and magic will use the existing cell definition inside the macro gds. This mode is only supported for macros specified in MACROS variable. [type: PDK | macro (default: "macro"); steps: Magic.StreamOut]
+# MAGIC_ZEROIZE_ORIGIN: false                                           # A flag to move the layout such that its origin in the lef generated by magic is 0,0. [type: bool (default: false); steps: Magic.StreamOut]
+# MAGIC_LEF_WRITE_USE_GDS: false                                        # Use GDS for LEF writing. If not, then the extraction will be done using abstract LEF views. [type: bool (default: false); steps: Magic.WriteLEF]
+# MAGIC_WRITE_FULL_LEF: false                                           # The output LEF should include all shapes inside the macro or an abstracted view of the macro LEF view via magic. [type: bool (default: false); steps: Magic.WriteLEF]
+# MAGIC_WRITE_LEF_PINONLY: false                                        # If true, the LEF write will mark only areas that are port labels as pins, while marking the rest of each related net as an obstruction. Otherwise, the labeled port and any connected metal on the same layer are marked as a pin. [type: bool (default: false); steps: Magic.WriteLEF]
+# MAGIC_EXT_USE_GDS: false                                              # Use GDS for spice extraction or not. If not, then the extraction will be done using the DEF/LEF, which is faster. [type: bool (default: false); steps: Magic.SpiceExtraction, Netgen.LVS]
+# MAGIC_EXT_ABSTRACT: false                                             # Extract a SPICE netlist using black-box cell and macro views. Incompatible with MAGIC_EXT_USE_GDS: true. [type: bool (default: false); steps: Magic.SpiceExtraction]
+# MAGIC_EXT_ABSTRACT_CELLS: null                                        # List of regular expressions which are matched against the cells of the design. Matches are abstracted (black-boxed) during SPICE extraction. [type: list[str] | null (default: null); steps: Magic.SpiceExtraction]
+# MAGIC_EXT_UNIQUE: "all"                                               # Runs `extract unique` with the specified option. The default is "all", and "none" disables `extract unique`, allowing connections between separate nets by label in LVS. [type: all | notopports | noports | none (default: "all"); steps: Magic.SpiceExtraction; aliases: MAGIC_NO_EXT_UNIQUE, LVS_CONNECT_BY_LABEL]
+# MAGIC_EXT_SHORT_RESISTOR: false                                       # Enables adding resistors to shorts- resolves LVS issues if more than one top-level pin is connected to the same net, but may increase runtime and break some designs. Proceed with caution. [type: bool (default: false); steps: Magic.SpiceExtraction]
+# MAGIC_FEEDBACK_CONVERSION_THRESHOLD: 10000                            # Skip KLayout report conversion when the Magic feedback count exceeds this threshold. [type: int (default: 10000); steps: Magic.SpiceExtraction]
+# MAGIC_RCX_CTHRESH: 0.1                                                # Capacitance threshold value. [type: float (units: fF, default: 0.1); steps: Magic.RCX]
+# MAGIC_RCX_DO_CAPACITANCE: true                                        # Extract local capacitance values. [type: bool (default: true); steps: Magic.RCX]
+# MAGIC_RCX_DO_RESISTANCE: true                                         # Perform detailed (i.e. detailed (non-lumped)) resistance extraction. [type: bool (default: true); steps: Magic.RCX]
+# MAGIC_RCX_EXTRACT_STYLE: "ngspice()"                                  # Select a Magic extraction style from the technology file. Common open_pdks styles include ngspice(), ngspice(lrlc), ngspice(hrlc), ngspice(lrhc), and ngspice(hrhc). [type: str (default: "ngspice()"); steps: Magic.RCX]
+# MAGIC_FILLER_SCRIPT: null                                             # Path to the magic filler script. [type: Path | null (from PDK/library, null if unset); steps: Magic.Filler]
+# MAGIC_FILLER_OPTIONS: null                                            # Options passed directly to the magic filler script. [type: list[str] | null (from PDK/library, null if unset); steps: Magic.Filler]
+# MAGIC_GUI_USE_GDS: true                                               # Prioritize GDS (if found) when running this step. [type: bool (default: true); steps: Magic.OpenGUI]
+# KLAYOUT_TECH:                                                         # KLayout layer technology (.lyt) file. [type: Path (from PDK/library, required); steps: KLayout.*, (10, steps)]
+# KLAYOUT_PROPERTIES:                                                   # KLayout layer properties (.lyp) file. [type: Path (from PDK/library, required); steps: KLayout.*, (10, steps)]
+# KLAYOUT_DEF_LAYER_MAP:                                                # KLayout LEF/DEF layer mapping (.map) file. [type: Path (from PDK/library, required); steps: KLayout.*, (10, steps)]
+# KLAYOUT_CONFLICT_RESOLUTION: "RenameCell"                             # The conflict resolution if a cell name conflict arises. [type: AddToCell | OverwriteCell | RenameCell | SkipNewCell | null (default: "RenameCell"); steps: KLayout.StreamOut]
+# KLAYOUT_DRC_RUNSET: null                                              # KLayout DRC runset. [type: Path | null (from PDK/library, null if unset); steps: KLayout.DRC; aliases: KLAYOUT_DRC_TECH_SCRIPT]
+# KLAYOUT_DRC_DEFINES: null                                             # Options passed directly to the KLayout DRC runset. They vary from one PDK to another. [type: dict[str, str] | null (from PDK/library, null if unset); steps: KLayout.DRC; aliases: KLAYOUT_DRC_OPTIONS]
+# KLAYOUT_DRC_THREADS: null                                             # The number of threads to be used in KLayout DRC.If unset, this will be equal to your machine's thread count. [type: int | null (default: null); steps: KLayout.DRC]
+# KLAYOUT_DENSITY_RUNSET: null                                          # KLayout density runset. [type: Path | null (from PDK/library, null if unset); steps: KLayout.Density]
+# KLAYOUT_DENSITY_DEFINES: null                                         # Options passed directly to the KLayout density runset. They vary from one PDK to another. [type: dict[str, str] | null (from PDK/library, null if unset); steps: KLayout.Density; aliases: KLAYOUT_DENSITY_OPTIONS]
+# KLAYOUT_DENSITY_THREADS: null                                         # The number of threads to be used in KLayout density check. If unset, this will be equal to your machine's thread count. [type: int | null (default: null); steps: KLayout.Density]
+# KLAYOUT_ANTENNA_RUNSET: null                                          # KLayout antenna runset. [type: Path | null (from PDK/library, null if unset); steps: KLayout.Antenna]
+# KLAYOUT_ANTENNA_DEFINES: null                                         # Options passed directly to the KLayout antenna runset. They vary from one PDK to another. [type: dict[str, str] | null (from PDK/library, null if unset); steps: KLayout.Antenna; aliases: KLAYOUT_ANTENNA_OPTIONS]
+# KLAYOUT_LVS_SCRIPT: null                                              # KLayout LVS script. [type: Path | null (from PDK/library, null if unset); steps: KLayout.LVS]
+# KLAYOUT_LVS_OPTIONS: null                                             # Options passed directly to the KLayout LVS script. They vary from one PDK to another. [type: dict[str, bool | int | str] | null (from PDK/library, null if unset); steps: KLayout.LVS]
+# KLAYOUT_SEALRING_SCRIPT: null                                         # KLayout seal ring script. [type: Path | null (from PDK/library, null if unset); steps: KLayout.SealRing]
+# KLAYOUT_FILLER_SCRIPT: null                                           # KLayout filler script. [type: Path | null (from PDK/library, null if unset); steps: KLayout.Filler]
+# KLAYOUT_FILLER_DEFINES: null                                          # Options passed directly to the KLayout filler runset. They vary from one PDK to another. [type: dict[str, str] | null (from PDK/library, null if unset); steps: KLayout.Filler; aliases: KLAYOUT_FILLER_OPTIONS]
+# KLAYOUT_XOR_IGNORE_LAYERS: null                                       # KLayout layers to ignore during XOR operations. [type: list[str] | null (from PDK/library, null if unset); steps: KLayout.XOR]
+# KLAYOUT_XOR_THREADS: null                                             # Specifies number of threads used in the KLayout XOR check. If unset, this will be equal to your machine's thread count. [type: int | null (default: null); steps: KLayout.XOR]
+# KLAYOUT_XOR_TILE_SIZE: null                                           # The tile size to parallelize the XOR process with. [type: int | null (units: µm, from PDK/library, null if unset); steps: KLayout.XOR]
+# KLAYOUT_RENDER_RESOLUTION: 1000                                       # The horizontal resolution of the image in pixel. [type: int (units: px, default: 1000); steps: KLayout.Render]
+# KLAYOUT_RENDER_OVERSAMPLING: 0                                        # The oversampling factor (1.3), or 0 for disabling oversampling. [type: int (default: 0); steps: KLayout.Render]
+# KLAYOUT_RENDER_BACKGROUND_COLOR: "white"                              # The background color of the image. [type: white | black (default: "white"); steps: KLayout.Render]
+# KLAYOUT_RENDER_GRID_VISBLE: false                                     # Show the grid in the rendered image. Keep the misspelled key name VISBLE (LibreLane 3.0.17). [type: bool (default: false); steps: KLayout.Render]
+# KLAYOUT_RENDER_SHOW_RULER: false                                      # Enable the ruler in the image. [type: bool (default: false); steps: KLayout.Render]
+# KLAYOUT_RENDER_TEXT_VISIBLE: false                                    # Enable text in the image. [type: bool (default: false); steps: KLayout.Render]
+# KLAYOUT_EDITOR_MODE: false                                            # Run the KLayout GUI in editor mode or in viewer mode. [type: bool (default: false); steps: KLayout.OpenGUI]
+# KLAYOUT_GUI_USE_GDS: true                                             # Prioritize GDS (if found) when running this step. [type: bool (default: true); steps: KLayout.OpenGUI; aliases: KLAYOUT_PRIORITIZE_GDS]
+# NETGEN_SETUP:                                                         # Setup file for Netgen used to configure LVS. If set to None, this PDK will not support Netgen-based steps. [type: Path (from PDK/library, required); steps: Netgen.LVS; aliases: NETGEN_SETUP_FILE]
+# LVS_INCLUDE_MARCO_NETLISTS: false                                     # Include macro gate-level netlists in Netgen LVS. Keep the misspelled key name MARCO (LibreLane 3.0.17). [type: bool (default: false); steps: Netgen.LVS]
+# LVS_FLATTEN_CELLS: null                                               # List of cell names to be flattened while running LVS. [type: list[str] | null (default: null); steps: Netgen.LVS]
+# LVS_IGNORE_CELLS: null                                                # List of cell names to be ignored while running LVS. [type: list[str] | null (default: null); steps: Netgen.LVS]
 
 # -----------------------------------------------------------------------------
-# 15. Error policy (turn a check into a warning, or the other way round)
+# RTL lint and formal equivalence
 # -----------------------------------------------------------------------------
-# Every ERROR_ON_* below defaults to true, i.e. the flow stops at the end of the
-# run if that check fails. Set one to false only to finish a diagnostic run.
-# Reference: error gates (all default true unless noted)
-# ERROR_ON_LINTER_ERRORS: true
-# ERROR_ON_LINTER_WARNINGS: false     # warnings are tolerated by default
-# ERROR_ON_LINTER_TIMING_CONSTRUCTS: true   # #delay / negedge in RTL
-# ERROR_ON_UNMAPPED_CELLS: true
-# ERROR_ON_SYNTH_CHECKS: true         # combinational loops, undriven wires
-# ERROR_ON_NL_ASSIGN_STATEMENTS: true
-# ERROR_ON_PDN_VIOLATIONS: true
-# ERROR_ON_DISCONNECTED_PINS: true
-# ERROR_ON_LONG_WIRE: true
-# ERROR_ON_TR_DRC: true
-# ERROR_ON_MAGIC_DRC: true
-# ERROR_ON_KLAYOUT_DRC: true
-# ERROR_ON_KLAYOUT_DENSITY: true
-# ERROR_ON_KLAYOUT_ANTENNA: true
-# ERROR_ON_ILLEGAL_OVERLAPS: true     # illegal overlaps -> possible shorts
-# ERROR_ON_XOR_ERROR: true
-# ERROR_ON_LVS_ERROR: true
+
+# LINTER_DEFINES: null                                                  # Linter-specific preprocessor definitions; overrides VERILOG_DEFINES for the lint step if exists. [type: list[str] | null (default: null); steps: Verilator.Lint]
+# LINTER_DISABLE_WARNINGS: ["DECLFILENAME", "EOFNEWLINE"]               # Warning codes that are passed to the linter to be disabled. [type: list[str] | null (default: ["DECLFILENAME", "EOFNEWLINE"]); steps: Verilator.Lint]
+# LINTER_DISABLE_WARNINGS_BLACKBOX: ["UNDRIVEN", "UNUSEDSIGNAL"]        # Warning codes that are passed to the linter to be disabled for all blackbox modules. [type: list[str] | null (default: ["UNDRIVEN", "UNUSEDSIGNAL"]); steps: Verilator.Lint]
+# LINTER_ERROR_ON_LATCH: true                                           # When a latch is inferred by an `always` block that is not explicitly marked as `always_latch`, report this as a linter error. [type: bool (default: true); steps: Verilator.Lint]
+# LINTER_ERROR_ON_MULTIDRIVEN: true                                     # When a net has multiple drivers, report this as a linter error. [type: bool (default: true); steps: Verilator.Lint]
+# LINTER_INCLUDE_PDK_MODELS: false                                      # Include Verilog models of the PDK. [type: bool (default: false); steps: Verilator.Lint]
+# LINTER_RELATIVE_INCLUDES: true                                        # When a file references an include file, resolve the filename relative to the path of the referencing file, instead of relative to the current directory. [type: bool (default: true); steps: Verilator.Lint; aliases: VERILATOR_RELATIVE_INCLUDES]
+# LINTER_VLT: null                                                      # Path to a Verilator Configuration format file (`.vlt`) that is passed to the linter. [type: Path | null (default: null); steps: Verilator.Lint]
+# EQY_SCRIPT: null                                                      # The EQY script to use. If unset, a generic EQY script will be generated, but this fails in a number of scenarios. [type: Path | null (default: null); steps: Yosys.EQY]
+# EQY_FORCE_ACCEPT_PDK: false                                           # Attempt EQY on a PDK outside the built-in supported set. [type: bool (default: false); steps: Yosys.EQY]
 
 # -----------------------------------------------------------------------------
-# 16. Linting (Verilator) and layout rendering
+# Flow step switches
 # -----------------------------------------------------------------------------
-# Reference: lint knobs (defaults shown)
-# LINTER_INCLUDE_PDK_MODELS: false    # lint against the PDK cell models too
-# LINTER_RELATIVE_INCLUDES: true      # resolve includes relative to the file
-# LINTER_ERROR_ON_LATCH: true         # inferred latch = error
-# LINTER_ERROR_ON_MULTIDRIVEN: true   # multi-driven net = error
-# LINTER_DEFINES: []                  # overrides VERILOG_DEFINES for lint only
-# LINTER_DISABLE_WARNINGS: [DECLFILENAME, EOFNEWLINE]
-# LINTER_DISABLE_WARNINGS_BLACKBOX: [UNDRIVEN, UNUSEDSIGNAL]
-# LINTER_VLT: null                    # Verilator .vlt config file
-# Reference: KLayout PNG (runs/.../final/render) knobs
-# KLAYOUT_RENDER_RESOLUTION: 1000     # image width in pixels
-# KLAYOUT_RENDER_OVERSAMPLING: 0      # 0 = off, 1..3 = supersampling
-# KLAYOUT_RENDER_BACKGROUND_COLOR: white
-# KLAYOUT_RENDER_GRID_VISBLE: false   # (sic: upstream spelling)
-# KLAYOUT_RENDER_SHOW_RULER: false
-# KLAYOUT_RENDER_TEXT_VISIBLE: false
-# KLAYOUT_TECH / KLAYOUT_PROPERTIES / KLAYOUT_DEF_LAYER_MAP: PDK-supplied
-# KLAYOUT_EDITOR_MODE: false          # GUI in viewer (false) or editor mode
-# KLAYOUT_GUI_USE_GDS: true           # open GDS (true) or DEF (false) in the GUI
-# MAGIC_GUI_USE_GDS: true
 
-# =============================================================================
-# Common recipes (copy, uncomment, rerun)
+RUN_LINTER: false                                                       # Enables the Verilator.Lint step and associated checker steps. Not valid for VHDLClassic. [type: bool (default: true); steps: Classic, VHDLClassic, Chip; aliases: RUN_VERILATOR]
+RUN_EQY: false                                                          # Enables the Yosys.EQY step. Not valid for VHDLClassic. [type: bool (default: false); steps: Classic, VHDLClassic, Chip]
+# RUN_TAP_ENDCAP_INSERTION: true                                        # Enables the OpenROAD.TapEndcapInsertion step. [type: bool (default: true); steps: Classic, VHDLClassic, Chip; aliases: TAP_DECAP_INSERTION, RUN_TAP_DECAP_INSERTION]
+# RUN_CTS: true                                                         # Enables clock tree synthesis using the OpenROAD.CTS step. [type: bool (default: true); steps: Classic, VHDLClassic, Chip; aliases: CLOCK_TREE_SYNTH]
+# RUN_POST_GPL_DESIGN_REPAIR: true                                      # Enables resizer design repair after global placement using the OpenROAD.RepairDesignPostGPL step. [type: bool (default: true); steps: Classic, VHDLClassic, Chip; aliases: PL_RESIZER_DESIGN_OPTIMIZATIONS, RUN_REPAIR_DESIGN]
+RUN_POST_CTS_RESIZER_TIMING: true                                       # Repair setup and hold after CTS. The full Chip profiles rely on this step to pass hold checks. [type: bool (default: true); steps: Classic, VHDLClassic, Chip; aliases: PL_RESIZER_TIMING_OPTIMIZATIONS]
+# RUN_POST_GRT_DESIGN_REPAIR: false                                     # Run experimental design repair after global routing. [type: bool (default: false); steps: Classic, VHDLClassic, Chip]
+# RUN_POST_GRT_RESIZER_TIMING: false                                    # Enables resizer timing optimizations after global routing using the OpenROAD.ResizerTimingPostGRT step. This is experimental and may result in hangs and/or extended run times. [type: bool (default: false); steps: Classic, VHDLClassic, Chip; aliases: GLB_RESIZER_TIMING_OPTIMIZATIONS]
+# RUN_HEURISTIC_DIODE_INSERTION: false                                  # Enables the Odb.HeuristicDiodeInsertion step. [type: bool (default: false); steps: Classic, VHDLClassic, Chip]
+# RUN_ANTENNA_REPAIR: true                                              # Enables the OpenROAD.RepairAntennas step. [type: bool (default: true); steps: Classic, VHDLClassic, Chip; aliases: GRT_REPAIR_ANTENNAS]
+# RUN_DRT: true                                                         # Enables the OpenROAD.DetailedRouting step. [type: bool (default: true); steps: Classic, VHDLClassic, Chip]
+# RUN_FILL_INSERTION: true                                              # Enables the OpenROAD.FillInsertion step. [type: bool (default: true); steps: Classic, VHDLClassic, Chip]
+# RUN_SPEF_EXTRACTION: true                                             # Enables parasitics extraction using the OpenROAD.RCX step. [type: bool (default: true); steps: Classic, VHDLClassic, Chip]
+# RUN_MCSTA: true                                                       # Enables multi-corner static timing analysis using the OpenROAD.STAPostPNR step. [type: bool (default: true); steps: Classic, VHDLClassic, Chip; aliases: RUN_SPEF_STA]
+RUN_IRDROP_REPORT: false                                                # Run OpenROAD IR-drop analysis. Accurate analysis needs an appropriate voltage-source model. [type: bool (default: true); steps: Classic, VHDLClassic, Chip]
+# RUN_MAGIC_STREAMOUT: true                                             # Enables the Magic.StreamOut step to generate GDSII. [type: bool (default: true); steps: Classic, VHDLClassic, Chip; aliases: RUN_MAGIC]
+# RUN_KLAYOUT_STREAMOUT: true                                           # Enables the KLayout.StreamOut step to generate GDSII. [type: bool (default: true); steps: Classic, VHDLClassic, Chip; aliases: RUN_KLAYOUT]
+# RUN_MAGIC_WRITE_LEF: true                                             # Enables the Magic.WriteLEF step. [type: bool (default: true); steps: Classic, VHDLClassic, Chip; aliases: MAGIC_GENERATE_LEF]
+# RUN_MAGIC_DRC: true                                                   # Enables the Magic.DRC step. [type: bool (default: true); steps: Classic, VHDLClassic, Chip]
+# RUN_KLAYOUT_DRC: true                                                 # Enables the KLayout.DRC step. [type: bool (default: true); steps: Classic, VHDLClassic, Chip]
+# RUN_KLAYOUT_XOR: true                                                 # Enables running the KLayout.XOR step on the two GDSII files generated by Magic and Klayout. Stream-outs for both KLayout and Magic should have already run, and the PDK must support both signoff tools. [type: bool (default: true); steps: Classic, VHDLClassic, Chip]
+# RUN_LVS: true                                                         # Enables the Netgen.LVS step. [type: bool (default: true); steps: Classic, VHDLClassic, Chip]
+
 # -----------------------------------------------------------------------------
-# A. Fixed die, e.g. to reserve room for a future padring:
-#      FP_SIZING: absolute
-#      DIE_AREA:  [0, 0, 800, 800]
-#      CORE_AREA: [20, 20, 780, 780]
+# Verification and failure policy
+# -----------------------------------------------------------------------------
+
+# ERROR_ON_LINTER_ERRORS: true                                          # Quit immediately on any linter errors. [type: bool (default: true); steps: Checker.LintErrors; aliases: QUIT_ON_VERILATOR_ERRORS, QUIT_ON_LINTER_ERRORS]
+# ERROR_ON_LINTER_WARNINGS: false                                       # Raise an error immediately on any linter warnings. [type: bool (default: false); steps: Checker.LintWarnings; aliases: QUIT_ON_VERILATOR_WARNINGS, QUIT_ON_LINTER_WARNINGS]
+# ERROR_ON_LINTER_TIMING_CONSTRUCTS: true                               # Quit immediately on any discovered timing constructs during linting. [type: bool (default: true); steps: Checker.LintTimingConstructs; aliases: QUIT_ON_LINTER_TIMING_CONSTRUCTS]
+# ERROR_ON_UNMAPPED_CELLS: true                                         # Check for unmapped cells after synthesis and quits immediately if so. [type: bool (default: true); steps: Checker.YosysUnmappedCells; aliases: QUIT_ON_UNMAPPED_CELLS, CHECK_UNMAPPED_CELLS]
+# ERROR_ON_SYNTH_CHECKS: true                                           # Quits the flow immediately if one or more synthesis check errors are flagged. This checks for combinational loops and/or wires with no drivers. [type: bool (default: true); steps: Checker.YosysSynthChecks; aliases: QUIT_ON_SYNTH_CHECKS]
+# ERROR_ON_NL_ASSIGN_STATEMENTS: true                                   # Fail the netlist check when continuous assign statements remain. [type: bool (default: true); steps: Checker.NetlistAssignStatements]
+ERROR_ON_PDN_VIOLATIONS: false                                          # Fail on disconnected power-grid nodes. The teaching profiles retain the diagnostic as a warning. [type: bool (default: true); steps: Checker.PowerGridViolations; aliases: QUIT_ON_PDN_VIOLATIONS, FP_PDN_CHECK_NODES]
+# ERROR_ON_DISCONNECTED_PINS: true                                      # Check for disconnected instance pins after detailed routing and quits immediately if so. [type: bool (default: true); steps: Checker.DisconnectedPins; aliases: QUIT_ON_DISCONNECTED_PINS]
+# ERROR_ON_LONG_WIRE: true                                              # Checks if any wire length exceeds the threshold set in the PDK. Fail at the end of the flow on violations. [type: bool (default: true); steps: Checker.WireLength; aliases: QUIT_ON_LONG_WIRE]
+# ERROR_ON_TR_DRC: true                                                 # Check for DRC violations after routing and exits the flow if any was found. [type: bool (default: true); steps: Checker.TrDRC; aliases: QUIT_ON_TR_DRC]
+ERROR_ON_MAGIC_DRC: false                                               # Fail on Magic DRC violations. The teaching profiles retain the report and log a warning. [type: bool (default: true); steps: Checker.MagicDRC; aliases: QUIT_ON_MAGIC_DRC]
+ERROR_ON_KLAYOUT_DRC: false                                             # Fail on KLayout DRC violations. The teaching profiles retain the report and log a warning. [type: bool (default: true); steps: Checker.KLayoutDRC; aliases: QUIT_ON_KLAYOUT_DRC]
+# ERROR_ON_KLAYOUT_DENSITY: true                                        # Check for density violations after KLayout density check is executed and exits the flow if any was found. [type: bool (default: true); steps: Checker.KLayoutDensity]
+# ERROR_ON_KLAYOUT_ANTENNA: true                                        # Check for antenna violations after KLayout antenna check is executed and exits the flow if any was found. [type: bool (default: true); steps: Checker.KLayoutAntenna]
+# ERROR_ON_ILLEGAL_OVERLAPS: true                                       # Check for illegal overlaps during Magic extraction. In some cases, these imply existing undetected shorts in the design. It raises an error at the end of the flow if so. [type: bool (default: true); steps: Checker.IllegalOverlap; aliases: QUIT_ON_ILLEGAL_OVERLAPS]
+# ERROR_ON_XOR_ERROR: true                                              # Check for geometric differences between the Magic and KLayout stream-outs. If any exist, raise an error at the end of the flow. [type: bool (default: true); steps: Checker.XOR; aliases: QUIT_ON_XOR_ERROR]
+ERROR_ON_LVS_ERROR: false                                               # Fail on Netgen LVS mismatches. The teaching profiles retain the report and log a warning. [type: bool (default: true); steps: Checker.LVS; aliases: QUIT_ON_LVS_ERROR]
+# IGNORE_DISCONNECTED_MODULES: null                                     # Modules (or cells) to ignore when checking for disconnected pins. [type: list[str] | null (from PDK/library, null if unset); steps: Odb.ReportDisconnectedPins]
+
+# -----------------------------------------------------------------------------
+# Built-in flows and standalone steps
+# -----------------------------------------------------------------------------
+# Chip: Full die including the pad ring.
+# Classic: RTL-to-GDSII flow for a core or hard macro.
+# VHDLClassic: GHDL/Yosys frontend followed by physical design. Supply VHDL_FILES.
+# Optimizing: Synthesis strategy selection followed by floorplanning and placement.
+# SynthesisExploration: Compare ABC strategies using synthesis area and STA.
+# OpenInKLayout: Open a completed layout in KLayout.
+# OpenInOpenROAD: Open an existing physical design database in OpenROAD.
+# OpenInMagic: Open an existing layout in Magic.
 #
-# B. A larger matrix, e.g. 4x4 (also update the testbench and the frame length):
-#      SYNTH_PARAMETERS: ["ROWS=4", "COLS=4"]
+# Override the flow with --flow. Give each alternate flow matching HDL and settings.
+# Open a specific run: librelane --run-tag chip-demo --flow OpenInKLayout config.yaml
+# Rerun a saved step from its directory:
+# python3 -m librelane.steps run --config config.json --state-in state_in.json --id Yosys.Synthesis
+# --only runs a single step. Supply an initial state when that step needs upstream views.
 #
-# C. Deterministic pin order (USB/UART header on a board):
-#      IO_PIN_ORDER_CFG: dir::pin_order.cfg
-#
-# D. Trade area for speed, e.g. when closed timing is more important than PPA
-#    (see README 10.5 for the measured runs):
-#      SYNTH_STRATEGY: "DELAY 4"
-#      PL_TARGET_DENSITY_PCT: 45
-#
-# E. Diagnose a failing check without aborting the run:
-#      ERROR_ON_LVS_ERROR: false      # or the specific check that failed
-# =============================================================================
+# Index of 101 registered step IDs.
+# Checker: Checker.DisconnectedPins, Checker.HoldViolations, Checker.IllegalOverlap,
+#   Checker.KLayoutAntenna, Checker.KLayoutDRC, Checker.KLayoutDensity, Checker.LVS,
+#   Checker.LintErrors, Checker.LintTimingConstructs, Checker.LintWarnings, Checker.MagicDRC,
+#   Checker.MaxCapViolations, Checker.MaxSlewViolations, Checker.NetlistAssignStatements,
+#   Checker.PowerGridViolations, Checker.SetupViolations, Checker.TrDRC, Checker.WireLength,
+#   Checker.XOR, Checker.YosysSynthChecks, Checker.YosysUnmappedCells
+# KLayout: KLayout.Antenna, KLayout.DRC, KLayout.Density, KLayout.Filler, KLayout.LVS,
+#   KLayout.OpenGUI, KLayout.Render, KLayout.SealRing, KLayout.StreamOut, KLayout.XOR
+# Magic: Magic.DRC, Magic.Filler, Magic.OpenGUI, Magic.RCX, Magic.SpiceExtraction, Magic.StreamOut,
+#   Magic.WriteLEF
+# Misc: Misc.LoadBaseSDC, Misc.ReportManufacturability
+# Netgen: Netgen.LVS
+# Odb: Odb.AddPDNObstructions, Odb.AddRoutingObstructions, Odb.ApplyDEFTemplate,
+#   Odb.CellFrequencyTables, Odb.CheckDesignAntennaProperties, Odb.CheckMacroAntennaProperties,
+#   Odb.CustomIOPlacement, Odb.DiodesOnPorts, Odb.FuzzyDiodePlacement, Odb.HeuristicDiodeInsertion,
+#   Odb.InsertECOBuffers, Odb.InsertECODiodes, Odb.ManualGlobalPlacement, Odb.ManualMacroPlacement,
+#   Odb.PortDiodePlacement, Odb.RemovePDNObstructions, Odb.RemoveRoutingObstructions,
+#   Odb.ReportDisconnectedPins, Odb.ReportWireLength, Odb.SetPowerConnections,
+#   Odb.WriteVerilogHeader
+# OpenROAD: OpenROAD.CTS, OpenROAD.CheckAntennas, OpenROAD.CheckMacroInstances,
+#   OpenROAD.CheckSDCFiles, OpenROAD.CutRows, OpenROAD.DEFtoODB, OpenROAD.DetailedPlacement,
+#   OpenROAD.DetailedRouting, OpenROAD.DumpRCValues, OpenROAD.FillInsertion, OpenROAD.Floorplan,
+#   OpenROAD.GeneratePDN, OpenROAD.GlobalPlacement, OpenROAD.GlobalPlacementSkipIO,
+#   OpenROAD.GlobalRouting, OpenROAD.IOPlacement, OpenROAD.IRDropReport, OpenROAD.LayoutSTA,
+#   OpenROAD.OpenGUI, OpenROAD.PadRing, OpenROAD.RCX, OpenROAD.RepairAntennas,
+#   OpenROAD.RepairDesign, OpenROAD.RepairDesignPostGPL, OpenROAD.RepairDesignPostGRT,
+#   OpenROAD.ResizerTimingPostCTS, OpenROAD.ResizerTimingPostGRT, OpenROAD.STAMidPNR,
+#   OpenROAD.STAPostPNR, OpenROAD.STAPrePNR, OpenROAD.TapEndcapInsertion, OpenROAD.UnplaceAll,
+#   OpenROAD.WriteCDL
+# Verilator: Verilator.Lint
+# Yosys: Yosys.EQY, Yosys.JsonHeader, Yosys.Resynthesis, Yosys.Synthesis, Yosys.VHDLSynthesis
