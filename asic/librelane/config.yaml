@@ -245,7 +245,16 @@ SYNTH_ABC_USE_MFS3: false                                               # Enable
 # SYNTH_ABC_AREA_USE_NF: false                                          # Use &nf -R 1000 instead of amap in the applicable area-mapping branch. [type: bool (default: false); steps: Yosys.Synthesis, Yosys.Resynthesis, Yosys.VHDLSynthesis]
 # SYNTH_ABC_LEGACY_REFACTOR: false                                      # Replaces the ABC command `drf -l` with `refactor` which matches older versions of LibreLane but is more unstable. [type: bool (default: false); steps: Yosys.Synthesis, Yosys.Resynthesis, Yosys.VHDLSynthesis]
 # SYNTH_ABC_LEGACY_REWRITE: false                                       # Replaces the ABC command `drw -l` with `rewrite` which matches older versions of LibreLane but is more unstable. [type: bool (default: false); steps: Yosys.Synthesis, Yosys.Resynthesis, Yosys.VHDLSynthesis]
-# SYNTH_PARAMETERS: null                                                # Top-level Yosys parameter overrides in NAME=VALUE form. Match the testbench configuration when validating results. [type: list[str] | null (default: null); steps: Yosys.JsonHeader, Yosys.Synthesis, Yosys.EQY]
+SYNTH_PARAMETERS:                                                       # Top-level Yosys parameter overrides for chip_top defaults. Match the testbench configuration when validating results. [type: list[str] | null (default: null); steps: Yosys.JsonHeader, Yosys.Synthesis, Yosys.EQY]
+  - "ROWS=256"                                                            # Matrix row count.
+  - "COLS=256"                                                            # Matrix column count.
+  - "CLK_FREQ=50000000"                                                 # Input clock frequency in Hz.
+  - "BAUD_RATE=115200"                                                  # UART baud rate in bit/s.
+  - "UART_DATA_BITS=8"                                                  # UART data bits per frame.
+  - "UART_PARITY=0"                                                     # 0=none, 1=odd, 2=even.
+  - "UART_STOP_BITS=1"                                                  # Number of stop bits.
+  - "SOF_IN=8'hA5"                                                      # Input frame start byte (0xA5).
+  - "SOF_OUT=8'h5A"                                                     # Output frame start byte (0x5A).
 # SYNTH_ELABORATE_ONLY: false                                           # Elaborate the design without technology mapping. Intended for structural designs. [type: bool (default: false); steps: Yosys.Synthesis, Yosys.Resynthesis, Yosys.VHDLSynthesis]
 # SYNTH_CHECKS_ALLOW_TRISTATE: true                                     # Ignore multiple-driver warnings if they are connected to tri-state buffers on a best-effort basis. [type: bool (default: true); steps: Yosys.Synthesis, Yosys.Resynthesis, Yosys.VHDLSynthesis]
 # SYNTH_ADDER_TYPE: "YOSYS"                                             # Adder type to which the $add and $sub operators are mapped to. Possible values are `YOSYS/FA/RCA/CSA`; where `YOSYS` refers to using Yosys internal adder definition, `FA` refers to full-adder structure, `RCA` refers to ripple carry adder structure, and `CSA` refers to carry select adder. [type: YOSYS | FA | RCA | CSA (default: "YOSYS"); steps: Yosys.Synthesis, Yosys.Resynthesis, Yosys.VHDLSynthesis]
