@@ -33,8 +33,20 @@ set units [$block getDefUnits]
 # 7. Divide this value by two, this is the spacing from pads to corners
 # 8. Throw an error if this spacing is not a multiple of the minimum site width
 
-set DIE_HEIGHT [expr {[lindex $::env(DIE_AREA) 3] - [lindex $::env(DIE_AREA) 1]}]
-set DIE_WIDTH [expr {[lindex $::env(DIE_AREA) 2] - [lindex $::env(DIE_AREA) 0]}]
+# LibreLane only exports DIE_AREA to this step when it is explicitly set in the
+# configuration.  With FP_SIZING=relative (and no DIE_AREA), the variable does
+# not exist even though the floorplan has already established a die boundary.
+# Fall back to the OpenROAD block boundary so a custom pad ring works in both
+# absolute and relative sizing modes.
+if { [info exists ::env(DIE_AREA)] && [llength $::env(DIE_AREA)] >= 4 } {
+    set DIE_HEIGHT [expr {[lindex $::env(DIE_AREA) 3] - [lindex $::env(DIE_AREA) 1]}]
+    set DIE_WIDTH [expr {[lindex $::env(DIE_AREA) 2] - [lindex $::env(DIE_AREA) 0]}]
+} else {
+    set die_boundary [$block getBoundary]
+    set DIE_HEIGHT [expr {([$die_boundary getYMax] - [$die_boundary getYMin]) / double($units)}]
+    set DIE_WIDTH [expr {([$die_boundary getXMax] - [$die_boundary getXMin]) / double($units)}]
+    puts "\[INFO\] DIE_AREA not in environment; using floorplan die bounding box (${DIE_WIDTH} x ${DIE_HEIGHT} um)."
+}
 
 # Get pad and corner site
 set pad_site [pad::find_site $::env(PAD_SITE_NAME)]
@@ -245,6 +257,89 @@ if { [info exists ::env(PAD_PLACE_IO_TERMINALS)] } {
         }
     }
 }
+
+# -----------------------------------------------------------------------------
+# Bridge the core VCCD/VSSD rails into the pad ring.
+#
+# The standard-cell PDN nets (vccd_core / vssd_core) reach the VCCD/VSSD pins
+# of every pad, but the pad-ring rails live on the west/east/north/south cells
+# at the die edge and are not touched by the core stripes.  OpenROAD's
+# add_pdn_ring -connect_to_pads does not bridge sky130 R90 pad pins in this
+# flow, so add one short met3 strap per core supply from the west supply pad's
+# met3 pin shape to the core-ring met4 vertical strap, joined by an M3M4 via.
+#
+# The ring coordinates below match OpenROAD.GeneratePDN's PDK defaults used by
+# config.yaml (PDN_CORE_RING_VOFFSET=6, PDN_CORE_RING_VWIDTH=1.6,
+# PDN_CORE_RING_VSPACING=1.7).  Update them if those PDN settings change.
+# -----------------------------------------------------------------------------
+proc bridge_pad_supply_to_ring {block net_name inst_name pin_name ring_x} {
+    set tech [$block getTech]
+    set inst [$block findInst $inst_name]
+    if { $inst == "NULL" } {
+        puts stderr "\[ERROR\] bridge: no instance $inst_name found."
+        exit 1
+    }
+    set iterm [$inst findITerm $pin_name]
+    if { $iterm == "NULL" } {
+        puts stderr "\[ERROR\] bridge: no pin $pin_name on $inst_name."
+        exit 1
+    }
+
+    # Pick the lowest met3 shape of the pad pin (the pad is rotated 90° on the
+    # west side, so its met3 strap reaches the pad's core-facing edge).
+    set best_xmax -1
+    set best_rect ""
+    foreach geom [::odb::dbITerm_getGeometries $iterm] {
+        set layer [lindex $geom 0]
+        if { [::odb::dbTechLayer_getName $layer] ne "met3" } {
+            continue
+        }
+        set rect [lindex $geom 1]
+        set xmax [::odb::Rect_xMax $rect]
+        set ymin [::odb::Rect_yMin $rect]
+        if { $xmax > $best_xmax || ($xmax == $best_xmax && ($best_rect == "" || $ymin < [::odb::Rect_yMin $best_rect])) } {
+            set best_xmax $xmax
+            set best_rect $rect
+        }
+    }
+    if { $best_rect == "" } {
+        puts stderr "\[ERROR\] bridge: no met3 geometry on $inst_name/$pin_name."
+        exit 1
+    }
+
+    # Snap the strap edges and via centre to the 5 nm manufacturing grid
+    # (10 dbu here) so Magic and KLayout stream-out produce identical shapes
+    # for the XOR comparison.
+    set x_start [expr {int(round(($best_xmax - 3000) / 10.0)) * 10}]
+    set x_end [expr {$ring_x + 400}]
+    set y_mid [expr {int(round((([::odb::Rect_yMin $best_rect] + [::odb::Rect_yMax $best_rect]) / 2.0) / 10.0)) * 10}]
+    set y_lo [expr {$y_mid - 600}]
+    set y_hi [expr {$y_mid + 600}]
+
+    set net [$block findNet $net_name]
+    if { $net == "NULL" } {
+        puts stderr "\[ERROR\] bridge: no net $net_name found."
+        exit 1
+    }
+    set met3 [$tech findLayer met3]
+    set via [$tech findVia M3M4_PR]
+    if { $via == "NULL" } {
+        puts stderr "\[ERROR\] bridge: no M3M4_PR via in the technology."
+        exit 1
+    }
+    set swire [::odb::dbSWire_create $net "ROUTED"]
+    ::odb::dbSBox_create $swire $met3 $x_start $y_lo $x_end $y_hi "STRIPE"
+    ::odb::dbSBox_create $swire $via $ring_x $y_mid "STRIPE"
+    puts "\[INFO\] Bridged $net_name: $inst_name/$pin_name met3 ($x_start,$y_lo)-($x_end,$y_hi) -> ring X=$ring_x via=($ring_x,$y_mid)."
+}
+
+set core_rect [$block getCoreArea]
+set core_llx [::odb::Rect_xMin $core_rect]
+set vccd_ring_x [expr {$core_llx - round((6.0 + 1.6 / 2.0) * $units)}]
+set vssd_ring_x [expr {$vccd_ring_x - round((1.6 + 1.7) * $units)}]
+puts "\[INFO\] Adding pad-ring to core-ring supply bridges…"
+bridge_pad_supply_to_ring $block vccd_core u_pad_vccd VCCD $vccd_ring_x
+bridge_pad_supply_to_ring $block vssd_core u_pad_vssd VSSD $vssd_ring_x
 
 # Remove io rows to avoid causing confusion with the other tools
 puts "\[INFO\] Removing I/O rows…"

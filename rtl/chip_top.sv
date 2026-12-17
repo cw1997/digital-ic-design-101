@@ -12,6 +12,17 @@
 // Supply domains (teaching convention, not a pad-ring sign-off):
 //   vccd / vssd : 1.8 V core supply, also the standard-cell PDN nets
 //   vddio / vssio: 3.3 V / 0 V I/O supply used by the GPIO pad ring
+//
+// Pad-ring rails:
+//   Every sky130A I/O pad carries the same twelve power/analogue pins.  In the
+//   placed ring, adjacent pads (and the corner/filler cells) stitch each pin
+//   into one continuous rail by abutment.  The schematic keeps each rail as a
+//   separate net and only connects the pads' bond-pad pins (PAD, VCCD_PAD,
+//   VSSD_PAD, VDDIO_PAD, VSSIO_PAD) to the top-level supply ports.  The
+//   electrical ties inside the supply-pad cells (for example VCCD_PAD to VCCD)
+//   live inside those black-box cells and are intentionally not drawn again at
+//   this level.  The core PDN nets vccd_core/vssd_core power the standard
+//   cells and connect to the pad ring's VCCD/VSSD rails through the core ring.
 // =============================================================================
 module chip_top #(
     parameter int unsigned ROWS           = 2,          // matrix row count
@@ -34,22 +45,36 @@ module chip_top #(
     inout wire uart_rx_error_o,  // core status -> GPIO pad
     inout wire uart_tx_busy_o,   // core status -> GPIO pad
 
-    inout wire vccd,             // core 1.8 V supply pad
-    inout wire vssd,             // core 0 V supply pad
-    inout wire vddio,            // I/O 3.3 V supply pad
-    inout wire vssio             // I/O 0 V supply pad
+    inout wire vccd,             // core 1.8 V supply pad (VCCD_PAD)
+    inout wire vssd,             // core 0 V supply pad (VSSD_PAD)
+    inout wire vddio,            // I/O 3.3 V supply pad (VDDIO_PAD)
+    inout wire vssio             // I/O 0 V supply pad (VSSIO_PAD)
 );
 
     // -------------------------------------------------------------------------
     // Internal core-side nets
     // -------------------------------------------------------------------------
-    wire pad_ring_bus;           // analogue mux/ring bus, stitched by abutment
+    // Pad-ring rails stitched by pad abutment.  They are carried around the
+    // ring by the sky130 I/O cells; see the header comment.
+    wire ring_amuxbus_a;         // analogue mux bus A
+    wire ring_amuxbus_b;         // analogue mux bus B
+    wire ring_vssa;              // I/O analogue ground rail
+    wire ring_vdda;              // I/O analogue supply rail
+    wire ring_vswitch;           // I/O switch supply rail
+    wire ring_vddio_q;           // I/O quiet supply rail
+    wire ring_vcchib;            // I/O high-voltage bias rail
+    wire ring_vddio;             // I/O 3.3 V rail
+    wire ring_vssio;             // I/O 0 V rail
+    wire ring_vssio_q;           // I/O quiet ground rail
+
+    // Core supply nets driven by the PDN.  They tie the standard-cell rails
+    // to the pad ring's VCCD/VSSD rails through the core power ring.
+    wire vccd_core;
+    wire vssd_core;
 
     // Pad output pins that carry no core signal: tie each to its own net so
     // the disconnected-pin checker does not flag the pad as dead.  They are
     // never read; the PDK models still see a legal load.
-    wire unused_pad_in_vssio;
-    wire unused_pad_in_vddio;
     wire unused_pad_in_serial_tx;
     wire unused_pad_in_frame_busy;
     wire unused_pad_in_frame_done;
@@ -87,22 +112,7 @@ module chip_top #(
     //   OE_N = 1: input mode,  pad drives IN, core OUT is ignored
     //   OE_N = 0: output mode, core OUT drives pad
     // -------------------------------------------------------------------------
-    // South: supplies, reset, clock and the two UART lines
-    sky130_ef_io__gpiov2_pad_wrapped u_pad_vssio (
-        .PAD(vssio), .IN(unused_pad_in_vssio), .OUT(1'b0), .OE_N(1'b1),
-        .PAD_A_NOESD_H(), .PAD_A_ESD_0_H(), .PAD_A_ESD_1_H(),
-        .DM(3'b000), .HLD_H_N(1'b1), .INP_DIS(1'b0), .IB_MODE_SEL(1'b0),
-        .ENABLE_H(1'b1), .ENABLE_VDDA_H(1'b1), .ENABLE_INP_H(1'b1),
-        .SLOW(1'b0), .VTRIP_SEL(1'b0), .HLD_OVR(1'b0),
-        .ANALOG_EN(1'b0), .ANALOG_SEL(1'b0), .ANALOG_POL(1'b0),
-        .ENABLE_VDDIO(1'b1), .ENABLE_VSWITCH_H(1'b1),
-        .IN_H(), .TIE_HI_ESD(), .TIE_LO_ESD(),
-        .AMUXBUS_A(pad_ring_bus), .AMUXBUS_B(pad_ring_bus),
-        .VSSA(vssio), .VDDA(vddio), .VSWITCH(vddio), .VDDIO_Q(vddio),
-        .VCCHIB(vccd), .VDDIO(vddio), .VCCD(vccd),
-        .VSSIO(vssio), .VSSD(vssd), .VSSIO_Q(vssio)
-    );
-
+    // South: reset, clock and the two UART lines
     sky130_ef_io__gpiov2_pad_wrapped u_pad_reset_n (
         .PAD(reset_ni), .IN(core_reset_n), .OUT(1'b0), .OE_N(1'b1),
         .PAD_A_NOESD_H(), .PAD_A_ESD_0_H(), .PAD_A_ESD_1_H(),
@@ -112,10 +122,11 @@ module chip_top #(
         .ANALOG_EN(1'b0), .ANALOG_SEL(1'b0), .ANALOG_POL(1'b0),
         .ENABLE_VDDIO(1'b1), .ENABLE_VSWITCH_H(1'b1),
         .IN_H(), .TIE_HI_ESD(), .TIE_LO_ESD(),
-        .AMUXBUS_A(pad_ring_bus), .AMUXBUS_B(pad_ring_bus),
-        .VSSA(vssio), .VDDA(vddio), .VSWITCH(vddio), .VDDIO_Q(vddio),
-        .VCCHIB(vccd), .VDDIO(vddio), .VCCD(vccd),
-        .VSSIO(vssio), .VSSD(vssd), .VSSIO_Q(vssio)
+        .AMUXBUS_A(ring_amuxbus_a), .AMUXBUS_B(ring_amuxbus_b),
+        .VSSA(ring_vssa), .VDDA(ring_vdda), .VSWITCH(ring_vswitch),
+        .VDDIO_Q(ring_vddio_q), .VCCHIB(ring_vcchib), .VDDIO(ring_vddio),
+        .VCCD(vccd_core), .VSSIO(ring_vssio), .VSSD(vssd_core),
+        .VSSIO_Q(ring_vssio_q)
     );
 
     sky130_ef_io__gpiov2_pad_wrapped u_pad_clock (
@@ -127,10 +138,11 @@ module chip_top #(
         .ANALOG_EN(1'b0), .ANALOG_SEL(1'b0), .ANALOG_POL(1'b0),
         .ENABLE_VDDIO(1'b1), .ENABLE_VSWITCH_H(1'b1),
         .IN_H(), .TIE_HI_ESD(), .TIE_LO_ESD(),
-        .AMUXBUS_A(pad_ring_bus), .AMUXBUS_B(pad_ring_bus),
-        .VSSA(vssio), .VDDA(vddio), .VSWITCH(vddio), .VDDIO_Q(vddio),
-        .VCCHIB(vccd), .VDDIO(vddio), .VCCD(vccd),
-        .VSSIO(vssio), .VSSD(vssd), .VSSIO_Q(vssio)
+        .AMUXBUS_A(ring_amuxbus_a), .AMUXBUS_B(ring_amuxbus_b),
+        .VSSA(ring_vssa), .VDDA(ring_vdda), .VSWITCH(ring_vswitch),
+        .VDDIO_Q(ring_vddio_q), .VCCHIB(ring_vcchib), .VDDIO(ring_vddio),
+        .VCCD(vccd_core), .VSSIO(ring_vssio), .VSSD(vssd_core),
+        .VSSIO_Q(ring_vssio_q)
     );
 
     sky130_ef_io__gpiov2_pad_wrapped u_pad_serial_rx (
@@ -142,10 +154,11 @@ module chip_top #(
         .ANALOG_EN(1'b0), .ANALOG_SEL(1'b0), .ANALOG_POL(1'b0),
         .ENABLE_VDDIO(1'b1), .ENABLE_VSWITCH_H(1'b1),
         .IN_H(), .TIE_HI_ESD(), .TIE_LO_ESD(),
-        .AMUXBUS_A(pad_ring_bus), .AMUXBUS_B(pad_ring_bus),
-        .VSSA(vssio), .VDDA(vddio), .VSWITCH(vddio), .VDDIO_Q(vddio),
-        .VCCHIB(vccd), .VDDIO(vddio), .VCCD(vccd),
-        .VSSIO(vssio), .VSSD(vssd), .VSSIO_Q(vssio)
+        .AMUXBUS_A(ring_amuxbus_a), .AMUXBUS_B(ring_amuxbus_b),
+        .VSSA(ring_vssa), .VDDA(ring_vdda), .VSWITCH(ring_vswitch),
+        .VDDIO_Q(ring_vddio_q), .VCCHIB(ring_vcchib), .VDDIO(ring_vddio),
+        .VCCD(vccd_core), .VSSIO(ring_vssio), .VSSD(vssd_core),
+        .VSSIO_Q(ring_vssio_q)
     );
 
     sky130_ef_io__gpiov2_pad_wrapped u_pad_serial_tx (
@@ -157,25 +170,11 @@ module chip_top #(
         .ANALOG_EN(1'b0), .ANALOG_SEL(1'b0), .ANALOG_POL(1'b0),
         .ENABLE_VDDIO(1'b1), .ENABLE_VSWITCH_H(1'b1),
         .IN_H(), .TIE_HI_ESD(), .TIE_LO_ESD(),
-        .AMUXBUS_A(pad_ring_bus), .AMUXBUS_B(pad_ring_bus),
-        .VSSA(vssio), .VDDA(vddio), .VSWITCH(vddio), .VDDIO_Q(vddio),
-        .VCCHIB(vccd), .VDDIO(vddio), .VCCD(vccd),
-        .VSSIO(vssio), .VSSD(vssd), .VSSIO_Q(vssio)
-    );
-
-    sky130_ef_io__gpiov2_pad_wrapped u_pad_vddio (
-        .PAD(vddio), .IN(unused_pad_in_vddio), .OUT(1'b0), .OE_N(1'b1),
-        .PAD_A_NOESD_H(), .PAD_A_ESD_0_H(), .PAD_A_ESD_1_H(),
-        .DM(3'b000), .HLD_H_N(1'b1), .INP_DIS(1'b0), .IB_MODE_SEL(1'b0),
-        .ENABLE_H(1'b1), .ENABLE_VDDA_H(1'b1), .ENABLE_INP_H(1'b1),
-        .SLOW(1'b0), .VTRIP_SEL(1'b0), .HLD_OVR(1'b0),
-        .ANALOG_EN(1'b0), .ANALOG_SEL(1'b0), .ANALOG_POL(1'b0),
-        .ENABLE_VDDIO(1'b1), .ENABLE_VSWITCH_H(1'b1),
-        .IN_H(), .TIE_HI_ESD(), .TIE_LO_ESD(),
-        .AMUXBUS_A(pad_ring_bus), .AMUXBUS_B(pad_ring_bus),
-        .VSSA(vssio), .VDDA(vddio), .VSWITCH(vddio), .VDDIO_Q(vddio),
-        .VCCHIB(vccd), .VDDIO(vddio), .VCCD(vccd),
-        .VSSIO(vssio), .VSSD(vssd), .VSSIO_Q(vssio)
+        .AMUXBUS_A(ring_amuxbus_a), .AMUXBUS_B(ring_amuxbus_b),
+        .VSSA(ring_vssa), .VDDA(ring_vdda), .VSWITCH(ring_vswitch),
+        .VDDIO_Q(ring_vddio_q), .VCCHIB(ring_vcchib), .VDDIO(ring_vddio),
+        .VCCD(vccd_core), .VSSIO(ring_vssio), .VSSD(vssd_core),
+        .VSSIO_Q(ring_vssio_q)
     );
 
     // North: frame status
@@ -188,10 +187,11 @@ module chip_top #(
         .ANALOG_EN(1'b0), .ANALOG_SEL(1'b0), .ANALOG_POL(1'b0),
         .ENABLE_VDDIO(1'b1), .ENABLE_VSWITCH_H(1'b1),
         .IN_H(), .TIE_HI_ESD(), .TIE_LO_ESD(),
-        .AMUXBUS_A(pad_ring_bus), .AMUXBUS_B(pad_ring_bus),
-        .VSSA(vssio), .VDDA(vddio), .VSWITCH(vddio), .VDDIO_Q(vddio),
-        .VCCHIB(vccd), .VDDIO(vddio), .VCCD(vccd),
-        .VSSIO(vssio), .VSSD(vssd), .VSSIO_Q(vssio)
+        .AMUXBUS_A(ring_amuxbus_a), .AMUXBUS_B(ring_amuxbus_b),
+        .VSSA(ring_vssa), .VDDA(ring_vdda), .VSWITCH(ring_vswitch),
+        .VDDIO_Q(ring_vddio_q), .VCCHIB(ring_vcchib), .VDDIO(ring_vddio),
+        .VCCD(vccd_core), .VSSIO(ring_vssio), .VSSD(vssd_core),
+        .VSSIO_Q(ring_vssio_q)
     );
 
     sky130_ef_io__gpiov2_pad_wrapped u_pad_frame_done (
@@ -203,10 +203,11 @@ module chip_top #(
         .ANALOG_EN(1'b0), .ANALOG_SEL(1'b0), .ANALOG_POL(1'b0),
         .ENABLE_VDDIO(1'b1), .ENABLE_VSWITCH_H(1'b1),
         .IN_H(), .TIE_HI_ESD(), .TIE_LO_ESD(),
-        .AMUXBUS_A(pad_ring_bus), .AMUXBUS_B(pad_ring_bus),
-        .VSSA(vssio), .VDDA(vddio), .VSWITCH(vddio), .VDDIO_Q(vddio),
-        .VCCHIB(vccd), .VDDIO(vddio), .VCCD(vccd),
-        .VSSIO(vssio), .VSSD(vssd), .VSSIO_Q(vssio)
+        .AMUXBUS_A(ring_amuxbus_a), .AMUXBUS_B(ring_amuxbus_b),
+        .VSSA(ring_vssa), .VDDA(ring_vdda), .VSWITCH(ring_vswitch),
+        .VDDIO_Q(ring_vddio_q), .VCCHIB(ring_vcchib), .VDDIO(ring_vddio),
+        .VCCD(vccd_core), .VSSIO(ring_vssio), .VSSD(vssd_core),
+        .VSSIO_Q(ring_vssio_q)
     );
 
     // East: UART status
@@ -219,10 +220,11 @@ module chip_top #(
         .ANALOG_EN(1'b0), .ANALOG_SEL(1'b0), .ANALOG_POL(1'b0),
         .ENABLE_VDDIO(1'b1), .ENABLE_VSWITCH_H(1'b1),
         .IN_H(), .TIE_HI_ESD(), .TIE_LO_ESD(),
-        .AMUXBUS_A(pad_ring_bus), .AMUXBUS_B(pad_ring_bus),
-        .VSSA(vssio), .VDDA(vddio), .VSWITCH(vddio), .VDDIO_Q(vddio),
-        .VCCHIB(vccd), .VDDIO(vddio), .VCCD(vccd),
-        .VSSIO(vssio), .VSSD(vssd), .VSSIO_Q(vssio)
+        .AMUXBUS_A(ring_amuxbus_a), .AMUXBUS_B(ring_amuxbus_b),
+        .VSSA(ring_vssa), .VDDA(ring_vdda), .VSWITCH(ring_vswitch),
+        .VDDIO_Q(ring_vddio_q), .VCCHIB(ring_vcchib), .VDDIO(ring_vddio),
+        .VCCD(vccd_core), .VSSIO(ring_vssio), .VSSD(vssd_core),
+        .VSSIO_Q(ring_vssio_q)
     );
 
     sky130_ef_io__gpiov2_pad_wrapped u_pad_tx_busy (
@@ -234,26 +236,47 @@ module chip_top #(
         .ANALOG_EN(1'b0), .ANALOG_SEL(1'b0), .ANALOG_POL(1'b0),
         .ENABLE_VDDIO(1'b1), .ENABLE_VSWITCH_H(1'b1),
         .IN_H(), .TIE_HI_ESD(), .TIE_LO_ESD(),
-        .AMUXBUS_A(pad_ring_bus), .AMUXBUS_B(pad_ring_bus),
-        .VSSA(vssio), .VDDA(vddio), .VSWITCH(vddio), .VDDIO_Q(vddio),
-        .VCCHIB(vccd), .VDDIO(vddio), .VCCD(vccd),
-        .VSSIO(vssio), .VSSD(vssd), .VSSIO_Q(vssio)
+        .AMUXBUS_A(ring_amuxbus_a), .AMUXBUS_B(ring_amuxbus_b),
+        .VSSA(ring_vssa), .VDDA(ring_vdda), .VSWITCH(ring_vswitch),
+        .VDDIO_Q(ring_vddio_q), .VCCHIB(ring_vcchib), .VDDIO(ring_vddio),
+        .VCCD(vccd_core), .VSSIO(ring_vssio), .VSSD(vssd_core),
+        .VSSIO_Q(ring_vssio_q)
     );
 
-    // West: dedicated core power pads
+    // South: dedicated I/O supply pads (3.3 V / 0 V)
+    sky130_ef_io__vddio_hvc_clamped_pad u_pad_vddio (
+        .AMUXBUS_A(ring_amuxbus_a), .AMUXBUS_B(ring_amuxbus_b),
+        .VDDIO_PAD(vddio),
+        .VSSA(ring_vssa), .VDDA(ring_vdda), .VSWITCH(ring_vswitch),
+        .VDDIO_Q(ring_vddio_q), .VCCHIB(ring_vcchib), .VDDIO(ring_vddio),
+        .VCCD(vccd_core), .VSSIO(ring_vssio), .VSSD(vssd_core),
+        .VSSIO_Q(ring_vssio_q)
+    );
+
+    sky130_ef_io__vssio_hvc_clamped_pad u_pad_vssio (
+        .AMUXBUS_A(ring_amuxbus_a), .AMUXBUS_B(ring_amuxbus_b),
+        .VSSIO_PAD(vssio),
+        .VSSA(ring_vssa), .VDDA(ring_vdda), .VSWITCH(ring_vswitch),
+        .VDDIO_Q(ring_vddio_q), .VCCHIB(ring_vcchib), .VDDIO(ring_vddio),
+        .VCCD(vccd_core), .VSSIO(ring_vssio), .VSSD(vssd_core),
+        .VSSIO_Q(ring_vssio_q)
+    );
+
+    // West: dedicated core supply pads (1.8 V / 0 V)
     sky130_ef_io__vccd_lvc_clamped_pad u_pad_vccd (
-        .AMUXBUS_A(pad_ring_bus), .AMUXBUS_B(pad_ring_bus),
-        .VCCD_PAD(vccd), .VCCD(vccd), .VCCHIB(vccd),
-        .VSSA(vssio), .VDDA(vddio), .VSWITCH(vddio), .VDDIO_Q(vddio),
-        .VDDIO(vddio), .VSSIO(vssio), .VSSD(vssd), .VSSIO_Q(vssio)
+        .AMUXBUS_A(ring_amuxbus_a), .AMUXBUS_B(ring_amuxbus_b),
+        .VCCD_PAD(vccd), .VCCD(vccd_core), .VCCHIB(ring_vcchib),
+        .VSSA(ring_vssa), .VDDA(ring_vdda), .VSWITCH(ring_vswitch),
+        .VDDIO_Q(ring_vddio_q), .VDDIO(ring_vddio),
+        .VSSIO(ring_vssio), .VSSD(vssd_core), .VSSIO_Q(ring_vssio_q)
     );
 
     sky130_ef_io__vssd_lvc_clamped_pad u_pad_vssd (
-        .AMUXBUS_A(pad_ring_bus), .AMUXBUS_B(pad_ring_bus),
-        .VSSD_PAD(vssd), .VSSD(vssd),
-        .VSSA(vssio), .VDDA(vddio), .VSWITCH(vddio), .VDDIO_Q(vddio),
-        .VCCHIB(vccd), .VDDIO(vddio), .VCCD(vccd),
-        .VSSIO(vssio), .VSSIO_Q(vssio)
+        .AMUXBUS_A(ring_amuxbus_a), .AMUXBUS_B(ring_amuxbus_b),
+        .VSSD_PAD(vssd), .VSSD(vssd_core),
+        .VSSA(ring_vssa), .VDDA(ring_vdda), .VSWITCH(ring_vswitch),
+        .VDDIO_Q(ring_vddio_q), .VCCHIB(ring_vcchib), .VDDIO(ring_vddio),
+        .VCCD(vccd_core), .VSSIO(ring_vssio), .VSSIO_Q(ring_vssio_q)
     );
 
 endmodule

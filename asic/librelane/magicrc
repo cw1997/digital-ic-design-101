@@ -1,0 +1,27 @@
+# Project-local Magic startup file for the pinned sky130A PDK.
+#
+# The stock sky130A pad GDS contains structures with unclosed boundaries and
+# duplicate placements inside *unused* cells. Magic prints them as
+# "Error while reading cell ...", and LibreLane's heuristic output capture
+# promotes the non-"Warning:" ones into error.log even though stream-out
+# succeeds. They carry no actionable information for this design.
+#
+# Keep the complete PDK setup, then lower the GDS import warning level.
+# The command only affects messages emitted while reading GDS files; layout,
+# extraction, DRC and LVS behavior is unchanged.
+if {![info exists ::env(PDK_ROOT)]} {
+    puts stderr "\[ERROR\] PDK_ROOT must be set for the project MagicRC."
+    exit 1
+}
+source $::env(PDK_ROOT)/sky130A/libs.tech/magic/sky130A.magicrc
+
+# Magic's "gds rescale" command resets the GDS warning level to "default".
+# LibreLane's read_pdk_gds/read_pad_gds call "gds rescale false" right before
+# each GDS library is read, which would undo a one-time "gds warning none".
+# Re-apply the quiet setting after every rescale with a Tcl execution trace.
+trace add execution gds leave {apply {{cmd code result op} {
+    if {[llength $cmd] > 1 && [lindex $cmd 1] eq "rescale"} {
+        gds warning none
+    }
+}}}
+gds warning none

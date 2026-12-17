@@ -93,5 +93,43 @@ module sky130_ef_io__vssd_lvc_clamped_pad (
     // Physical-only pad: no digital behaviour to model.
 endmodule
 
+
+module sky130_ef_io__vddio_hvc_clamped_pad (
+    inout wire AMUXBUS_A,
+    inout wire AMUXBUS_B,
+    inout wire VSSA,
+    inout wire VDDA,
+    inout wire VSWITCH,
+    inout wire VDDIO_Q,
+    inout wire VCCHIB,
+    inout wire VDDIO,
+    inout wire VDDIO_PAD,
+    inout wire VCCD,
+    inout wire VSSIO,
+    inout wire VSSD,
+    inout wire VSSIO_Q
+);
+    // Physical-only pad: no digital behaviour to model.
+endmodule
+
+
+module sky130_ef_io__vssio_hvc_clamped_pad (
+    inout wire AMUXBUS_A,
+    inout wire AMUXBUS_B,
+    inout wire VSSA,
+    inout wire VDDA,
+    inout wire VSWITCH,
+    inout wire VDDIO_Q,
+    inout wire VCCHIB,
+    inout wire VDDIO,
+    inout wire VCCD,
+    inout wire VSSIO,
+    inout wire VSSIO_PAD,
+    inout wire VSSD,
+    inout wire VSSIO_Q
+);
+    // Physical-only pad: no digital behaviour to model.
+endmodule
+
 /* verilator lint_on UNUSEDSIGNAL */
 /* verilator lint_on UNDRIVEN */

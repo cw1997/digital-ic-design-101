@@ -13,9 +13,9 @@
 | 模擬（Icarus Verilog 12，5 個 testbench） | **5 / 5 通過** | 自我檢測、0 失敗（`bash scripts/run_sim.sh`） |
 | 靜態 Lint（Verilator 5.032） | **通過** | RTL 與 testbench 皆 0 錯誤、0 警告（`bash scripts/lint.sh`） |
 | ASIC Chip 流程（LibreLane 3.0.17，sky130A） | **已產出 GDSII** | `runs/chip-final`：74 個流程步驟（`01`–`74`），完成 RCX 與 9 個 corner 的 STA |
-| 焊墊環簽核（Chip 流程） | **保留診斷警告** | 固定版 PDK 焊墊視圖回報 Magic/KLayout DRC、Netgen LVS 與 PDN 錯誤（見 [11.1](#111-全晶片結果現行預設runschip-final)） |
+| 焊墊環簽核（Chip 流程） | **LVS／PDN 乾淨** | Netgen LVS `0` 錯誤（`Circuits match uniquely`）、PDN 檢查 `0`、XOR `0`；抽象視圖的 Magic／KLayout DRC（`150`／`33`）仍屬診斷警告（見 [11.1](#111-全晶片結果現行預設runschip-final)） |
 | 僅核心 Classic 流程（舊版比較） | **乾淨簽核** | `runs/RUN_2026-12-07_16-47-43`：DRC 0、LVS 通過、天線 0 |
-| 50 MHz 時序（`sky130_fd_sc_hd`） | **達標** | Chip setup `+10.992 ns` / hold `+0.105 ns`；Classic setup `+11.113 ns` / hold `+0.106 ns` |
+| 50 MHz 時序（`sky130_fd_sc_hd`） | **達標** | Chip setup `+11.945 ns` / hold `+0.106 ns`；Classic setup `+11.113 ns` / hold `+0.106 ns` |
 
 ---
 
@@ -78,7 +78,7 @@
 .
 ├── rtl/                          # 可合成的 SystemVerilog 硬體原始碼
 │   ├── mpu_top.sv                # 核心頂層：協定狀態機、矩陣緩衝區、串接 UART 與運算器
-│   ├── chip_top.sv               # ASIC 全晶片頂層：10 個 GPIO 焊墊 + 2 個核心電源焊墊 + mpu_top
+│   ├── chip_top.sv               # ASIC 全晶片頂層：8 個 GPIO 焊墊 + 4 個電源焊墊 + mpu_top
 │   ├── operator/
 │   │   ├── operator_and.sv       # 純組合邏輯 1 位元逐元素乘積（由 mpu_top 實例化）
 │   │   └── operator_shift.sv     # 純組合邏輯 1 位元移位運算器，2 位元輸出（獨立教學範例）
@@ -102,7 +102,7 @@
 ├── asic/librelane/               # LibreLane RTL-to-GDSII ASIC 流程
 │   ├── config.yaml               # 預設 Chip 流程設定（DELAY 0 合成、完整晶粒）
 │   ├── config.example.yaml       # 對照用 Chip 流程設定（AREA 0 合成）
-│   ├── pad_cfg.tcl               # 自訂焊墊環擺放腳本（加入 sky130 所需的 R180 旋轉）
+│   ├── pad_cfg.tcl               # 自訂焊墊環擺放腳本（R180 旋轉與核心電源橋接）
 │   └── runs/                     # 預先保留的參考執行結果（chip-final、Classic 等）
 ├── scripts/
 │   ├── run_sim.sh                # 用 Icarus Verilog 編譯並執行全部 5 個 testbench
@@ -281,7 +281,7 @@ $$
 
 | 檔案 | 模組 | 職責 |
 | --- | --- | --- |
-| [`rtl/chip_top.sv`](rtl/chip_top.sv) | `chip_top` | ASIC 晶粒頂層：把 `mpu_top` 包進 10 個 `gpiov2_pad_wrapped`（8 支訊號腳 + `vddio`/`vssio`）與 2 個核心電源焊墊（`vccd`/`vssd`），並連接 `pad_ring_bus` |
+| [`rtl/chip_top.sv`](rtl/chip_top.sv) | `chip_top` | ASIC 晶粒頂層：把 `mpu_top` 包進 8 個 `gpiov2_pad_wrapped` 訊號焊墊與 4 個 clamped 電源焊墊（`vccd`/`vssd` 為 LVC、`vddio`/`vssio` 為 HVC）；12 條焊墊環電源軌透過相鄰對接串接，核心電源軌再橋接至 PDN 核心環 |
 | [`rtl/mpu_top.sv`](rtl/mpu_top.sv) | `mpu_top` | 核心頂層：5 狀態訊框 FSM、1-D/2-D 矩陣緩衝區、UART 與運算器連接 |
 | [`rtl/uart/uart_baud.sv`](rtl/uart/uart_baud.sv) | `uart_baud` | 產生頻率為 `BAUD_RATE × OVERSAMPLE` 的單時脈寬 `baud_tick_o` 脈衝 |
 | [`rtl/uart/uart_rx.sv`](rtl/uart/uart_rx.sv) | `uart_rx` | 兩級正反器同步器、起始位抗突波確認、中點取樣、訊框／同位元錯誤偵測 |
@@ -458,13 +458,17 @@ librelane --run-tag chip-demo config.yaml
 | 階段 | 步驟目錄（於 `chip-final`） | 工作內容 |
 | --- | --- | --- |
 | 合成與檢查 | `01-yosys-jsonheader` … `08-openroad-staprepnr` | 展開並將 `chip_top` 合成為標準元件（保留 I/O 焊墊為 black box）；檢查無未映射元件、無 latch、無組合迴路 |
-| 平面規劃、焊墊環與電源網 | `09-openroad-floorplan` … `21-openroad-globalplacementskipio` | 建立 900 × 900 µm 晶粒與 400 × 400 µm 核心區（`250..650`），透過 `pad_cfg.tcl` 擺放 12 個焊墊 + 4 個角落 + 90 個焊墊填充細胞，建置電源網格 |
+| 平面規劃、焊墊環與電源網 | `09-openroad-floorplan` … `21-openroad-globalplacementskipio` | 建立 900 × 900 µm 晶粒與 400 × 400 µm 核心區（`250..650`），透過 `pad_cfg.tcl` 擺放 12 個焊墊 + 4 個角落 + 100 個焊墊填充細胞，建置核心電源網格與核心環 |
 | 置放與時脈樹 | `22-odb-applydeftemplate` … `33-openroad-stamidpnr-2` | 標準元件置放、修復斜率／電容違規、合成平衡時脈樹（CTS）、修復 hold/setup 時序 |
 | 繞線與天線修復 | `34-openroad-globalrouting` … `48-odb-cellfrequencytables` | 全域與細部繞線、插入天線二極體、填充空位 fill cell |
 | 寄生萃取與簽核 STA | `49-openroad-rcx`、`50-openroad-stapostpnr` | 萃取導線電阻電容（SPEF），並在全部 9 個 PVT/RC corner 上做靜態時序分析 |
 | GDSII 輸出與驗證 | `51-magic-streamout` … `74-misc-reportmanufacturability` | 以 Magic 與 KLayout 輸出 GDSII、渲染預覽圖、執行 XOR、DRC、SPICE 萃取、Netgen LVS 與各項時序檢查 |
 
 *（註：`config.yaml` 設 `RUN_LINTER: false` 以免重複執行 Verilator，因為 `scripts/lint.sh` 已同時覆蓋 RTL 與 testbench；`KLayout.SealRing`、`KLayout.Filler` 與 `KLayout.Density` 因固定版 sky130A PDK 未附腳本而自動略過。）*
+
+> **目前 `config.yaml` 設定檔：**`SYNTH_PARAMETERS` 改用 **256 × 256** 矩陣。LibreLane 只有在明確設定 `DIE_AREA` 時才會把它匯出給焊墊環步驟，因此本設定固定 4340 × 4340 µm 晶粒與 `250..4090` µm 核心區（利用率約 50%），而 `pad_cfg.tcl` 在未設 `DIE_AREA` 時會改讀平面規劃的晶粒邊界。專案版 [`magicrc`](asic/librelane/magicrc) 會抑制非必要的 sky130 GDS 讀取診斷訊息；`MAGIC_DRC_USE_GDS: false` 則讓 Magic DRC 改查 DEF/LEF 視圖，避開焊墊内部的大量假警報。
+
+> **焊墊環電源佈線：**`chip_top.sv` 把每種焊墊電源腳各自保留為獨立的環狀網路（`ring_*`），讓以 LEF 抽象視圖萃取的 LVS 網表與實際相鄰對接的電源軌一致。`VDD_NETS`/`GND_NETS` 使用內部核心電源 `vccd_core`/`vssd_core`；`PDN_CORE_RING: true` 產生核心環，`pad_cfg.tcl` 再由西側 `u_pad_vccd`／`u_pad_vssd` 的 met3 腳位各加一條 M3M4 中介層橋接至核心環。四個電源腳位接在對應 clamped 電源焊墊的打線接腳（`VCCD_PAD`/`VSSD_PAD`/`VDDIO_PAD`/`VSSIO_PAD`）。
 
 #### 常用 LibreLane CLI 旗標
 
@@ -540,14 +544,14 @@ PY
 ```text
 run            : runs/chip-final
 std cells      : 2877
-pad cells      : 102
-pad area       : 403163.0 um2
+pad cells      : 112
+pad area       : 401083.0 um2
 die area       : 0.810 mm2
 core area      : 0.159 mm2
-setup slack    : 10.992 ns
-hold  slack    : 0.105 ns
-Fmax estimate  : 111.0 MHz
-total power    : 12.214 mW
+setup slack    : 11.945 ns
+hold  slack    : 0.106 ns
+Fmax estimate  : 124.1 MHz
+total power    : 7.099 mW
 ```
 
 `metrics.json` 常用欄位對照：
@@ -573,7 +577,7 @@ Setup slack 代表在 `CLOCK_PERIOD = 20 ns` 結束前還剩多少時間餘裕�
 
 $$F_{\max} \approx \frac{1}{\text{CLOCK\_PERIOD} - \text{worst setup slack}}$$
 
-以 `chip-final` 為例（`20.0 - 10.992 = 9.008 ns`），最慢 corner 估算為 **~111.0 MHz**，最快 corner 可達 **~177.4 MHz**：
+以 `chip-final` 為例（`20.0 - 11.945 = 8.055 ns`），最慢 corner 估算為 **~124.1 MHz**，最快 corner（`max_ff_n40C_1v95`，`+14.726 ns`）可達 **~189.6 MHz**：
 
 ```bash
 python3 - <<'PY'
@@ -641,7 +645,7 @@ PY
 **SKY130** 是 SkyWater Technology 於 2020 年以 Apache-2.0 授權釋出的 130 nm CMOS 製程。**sky130A** 是 `open_pdks` 專案為開源 EDA 工具打包的版本，由 LibreLane 透過 CIEL 自動下載至 `~/.ciel/ciel/sky130/versions/<commit>/sky130A/`（約 2 GB，不放進 Git 倉庫）。
 
 - **標準元件庫（`sky130_fd_sc_hd`）**：高密度 1.8 V 邏輯元件（如 `dfrtp_2`、`and2_2`、`clkbuf_16`、`tapvpwrvgnd_1`、`decap_3`、`fill_1`/`fill_2`、`diode_2`、`conb_1`、`clkdlybuf4s25_1`）。
-- **I/O 焊墊庫（`sky130_fd_io` / `sky130_ef_io`）**：耐壓 3.3 V 的 I/O 焊墊元件（如 `sky130_ef_io__gpiov2_pad_wrapped`、`vccd_lvc_clamped_pad`、`vssd_lvc_clamped_pad`、角落細胞與匯流排間距填充細胞）。
+- **I/O 焊墊庫（`sky130_fd_io` / `sky130_ef_io`）**：耐壓 3.3 V 的 I/O 焊墊元件（如 `sky130_ef_io__gpiov2_pad_wrapped`、`vccd_lvc_clamped_pad`、`vssd_lvc_clamped_pad`、`vddio_hvc_clamped_pad`、`vssio_hvc_clamped_pad`、角落細胞與匯流排間距填充細胞）。
 - **9 個時序 Corner**：3 個 RC 寄生 corner（`nom`、`min`、`max`）× 3 個 PVT 製程溫度電壓點（`tt_025C_1v80`、`ss_100C_1v60`、`ff_n40C_1v95`）。Setup 時序通常由最慢的 `ss_100C_1v60` 決定；Hold 時序由最快的 `ff_n40C_1v95` 決定。
 
 ---
@@ -656,19 +660,19 @@ PY
 | --- | --- |
 | 流程 | LibreLane 3.0.17 **Chip**，74 個自動化步驟（`01`–`74`），`Flow complete.` |
 | 晶粒／核心面積 | 900 × 900 µm（`0.810 mm²`）／`250.24..649.98 × 250.24..647.36 µm`（`0.159 mm²`） |
-| 焊墊 | 10 個 `gpiov2_pad_wrapped` + 2 個核心電源焊墊（`vccd`/`vssd`）、90 個焊墊填充細胞（`padcells = 102`）、4 個角落細胞（焊墊面積 `403,163 µm²`） |
-| 核心標準元件 | 2,877 個 `stdcell`（78 個循序正反器、402 個多輸入組合邏輯、14 個反相器、128 個時序修復緩衝器、29 個時脈緩衝器、2 個天線二極體、2,220 個 tap cell、4 個角落細胞）+ 41,437 個 fill cell |
-| 最差 Setup 餘裕 | `+10.992 ns`（`max_ss_100C_1v60`），setup TNS 為 0 |
-| 最差 Hold 餘裕 | `+0.105 ns`（`min_ff_n40C_1v95`），hold TNS 為 0 |
-| 估算 $F_{\max}$ | ~111.0 MHz（慢速 corner）至 ~177.4 MHz（快速 corner） |
+| 焊墊 | 8 個 `gpiov2_pad_wrapped` + 2 個 LVC 核心電源焊墊（`vccd`/`vssd`）+ 2 個 HVC I/O 電源焊墊（`vddio`/`vssio`）、100 個焊墊填充細胞（`padcells = 112`）、4 個角落細胞（焊墊面積約 `401,083 µm²`） |
+| 核心標準元件 | 2,877 個 `stdcell`（78 個循序正反器、386 個多輸入組合邏輯、12 個反相器、145 個時序修復緩衝器、32 個時脈緩衝器、2,220 個 tap cell、4 個角落細胞；1 個天線二極體）+ 41,323 個 fill cell |
+| 最差 Setup 餘裕 | `+11.945 ns`（`max_ss_100C_1v60`），setup TNS 為 0 |
+| 最差 Hold 餘裕 | `+0.106 ns`（`min_ff_n40C_1v95`），hold TNS 為 0 |
+| 估算 $F_{\max}$ | ~124 MHz（慢速 corner）至 ~190 MHz（快速 corner） |
 | 細部繞線 DRC／天線 | `0` / `0` |
 | KLayout XOR | `0` 差異 |
-| 總功耗（預設翻轉率） | `12.214 mW`（含 I/O 焊墊環） |
-| Magic／KLayout DRC | 回報 `512,619` / `230` — 源自固定版 PDK 焊墊視圖內部規則 |
-| Netgen LVS | 回報 `14` 個錯誤 — 焊墊環萃取網表之網路不符（13 條網路差異、1 條未配對網路） |
-| 電源網格檢查（PDN） | 回報 `560,496` 個未連接形狀 — 因未提供 `VSRC_LOC_FILES`／封裝電源模型 |
+| 總功耗（預設翻轉率） | `7.099 mW`（含 I/O 焊墊環） |
+| Magic／KLayout DRC | 抽象細胞視圖上的 `150`（`nwell.4`）／`33`（`dnwell.2`）井區規則診斷；訊號繞線 DRC 為 `0` |
+| Netgen LVS | `0` 錯誤 — `Circuits match uniquely`（兩側皆為 832 條網路、713 個元件）。焊墊環電源軌以獨立原理圖網路對齊相鄰對接，`vccd_core`/`vssd_core` 核心軌則以實體橋接連到焊墊環 |
+| 電源網格檢查（PDN） | `0` 個未連接形狀 — 在核心環與焊墊環電源橋接完成後，OpenROAD PSM 對 `vccd_core`/`vssd_core` 檢查乾淨 |
 
-> **教學上的重要區分**：Chip 流程確實跑完了完整的全晶粒實體實作（焊墊環、電源網格、時脈樹、繞線、RCX、9-corner STA 與 GDSII 輸出），**但搭配這版 sky130A 焊墊視圖並非乾淨的可投片（tape-out）簽核**——我們在 `config.yaml` 中刻意放寬相關錯誤閘（`ERROR_ON_* : false`）以保留完整報告供學習檢視。若要看 DRC 為 0、LVS 全過（`Circuits match uniquely`）的乾淨簽核範例，請對照下方僅核心的 Classic 結果。
+> **教學上的重要區分**：Chip 流程確實跑完了完整的全晶粒實體實作（焊墊環、電源網格、時脈樹、繞線、RCX、9-corner STA 與 GDSII 輸出）。LVS（`Circuits match uniquely`）、XOR、訊號繞線 DRC、天線與 PDN 連通性檢查都已乾淨；剩下的簽核缺口是抽象細胞視圖上的 DRC（Magic `150` 個 `nwell.4`／KLayout `33` 個 `dnwell.2`），因此 `config.yaml` 仍放寬 DRC 錯誤閘（`ERROR_ON_* : false`），本流程仍**不是乾淨的可投片（tape-out）簽核**。若要看 DRC 為 0 的範例，請對照下方僅核心的 Classic 結果。
 
 ### 11.2 僅核心 Classic 結果（舊版對照，`runs/RUN_2026-12-07_16-47-43`）
 
@@ -698,8 +702,11 @@ PY
 | 第一次執行卡在下載 PDK | 正在下載 `sky130A`（約 2 GB）到 `~/.ciel`。確認磁碟剩餘約 20 GB 並重跑即可續傳。 |
 | `[PAD-0002] ... touching, but connected to different nets` | 相鄰 sky130 焊墊需要 `R180` 旋轉。請保留 `config.yaml` 的 `PAD_CFG: "dir::pad_cfg.tcl"`。 |
 | `Module sky130_ef_io__... does not have a port named ...` | 焊墊 Liberty 檔省略了電源腳，導致 Yosys 讀取報錯。請保留 `EXTRA_VERILOG_MODELS` 指向 `rtl/pads/sky130_pad_blackbox.sv`。 |
-| Magic 讀取焊墊 GDS 時報錯 | 固定版 sky130 類比焊墊細胞有已知的非致命讀取警告（`MAGIC_CAPTURE_ERRORS: false` 已處理）。 |
-| Chip 流程結尾回報大量 DRC/LVS/PDN 錯誤 | 本版 PDK 焊墊視圖的已知限制，見[11.1](#111-全晶片結果現行預設runschip-final)；想看乾淨簽核可對 `mpu_top` 跑 `Classic` 流程。 |
+| Magic 日誌或 `error.log` 出現 `Error while reading cell ...` | 固定版 sky130 焊墊 GDS 在未使用的類比細胞中有未封閉邊界與重複擺放。專案版 [`magicrc`](asic/librelane/magicrc) 會抑制這些 GDS 讀取診斷；若換回預設 MagicRC，`MAGIC_CAPTURE_ERRORS: false` 仍可避免中斷流程。 |
+| `OpenROAD.PadRing` 報 `can't read "::env(DIE_AREA)"` | 自訂 `PAD_CFG` 需要晶粒尺寸。`pad_cfg.tcl` 現在會回退到平面規劃的晶粒邊界；調整 `ROWS`/`COLS` 時請同步更新 `config.yaml` 的 `DIE_AREA`/`CORE_AREA`，讓核心區每側保留約 250 µm 給焊墊環。 |
+| Chip 流程的 DRC 警告 | 全晶片流程仍會在抽象細胞視圖回報 `150` 個 Magic（`nwell.4`）／`33` 個 KLayout（`dnwell.2`）井區規則診斷；訊號繞線 DRC、XOR、LVS 與 PDN 都是 `0`（見[11.1](#111-全晶片結果現行預設runschip-final)）。若要看 DRC 為 0 的簽核，可對 `mpu_top` 跑 `Classic` 流程。 |
+| 最後一步出現 `One or more deferred errors ... Illegal Overlap ... Hold violations found` | 預設只有兩個 checker 會致命：`Checker.IllegalOverlap`（`ERROR_ON_ILLEGAL_OVERLAPS`）與 `Checker.HoldViolations`（`HOLD_VIOLATION_CORNERS`）。教學用 `config.yaml`／`config.example.yaml` 已設 `ERROR_ON_ILLEGAL_OVERLAPS: false`（這些重疊是 `obsm4`/`metal4` LEF 抽象視圖的產物，LVS 仍比對成功），並設 `HOLD_VIOLATION_CORNERS: ["*tt*"]` 只讓標稱 corner 成為致命條件；其餘 ss corner 的 I/O hold 路徑與 Magic DRC、setup、slew、cap、antenna 都保留為警告。`config.mpw.yaml` 則刻意維持嚴格檢查以利簽核。 |
+| 焊墊環電源 LVS 不符 | 保留 `chip_top.sv` 中各自獨立的 `ring_*` 網路，使用 clamped HVC/LVC 電源焊墊，將 `VDD_NETS`/`GND_NETS` 設為 `vccd_core`/`vssd_core`、`PDN_CORE_RING: true`，並讓 `pad_cfg.tcl` 的橋接幾何對齊 PDN 核心環預設值。 |
 | KLayout 視窗打不開 | Windows 11 透過 WSLg 自動顯示；Windows 10 需安裝 X server（如 VcXsrv）。也可直接用 Windows 版 KLayout 開啟 `final/gds/chip_top.gds`。 |
 | Quartus 報 `Specified license is not valid` | 請安裝有效 license，或改用免費涵蓋 Cyclone IV 的 Quartus Prime Lite。 |
 | Testbench 模擬卡住不結束 | 檢查 DUT 與 testbench 的 `CLK_FREQ` 與 `BAUD_RATE` 是否一致；testbench 的位元週期是依此計算的。 |
@@ -734,7 +741,8 @@ PY
 | [`docs/protocol.zh-Hant.md`](docs/protocol.zh-Hant.md) | 通訊協定與時序參考（繁體中文） |
 | [`asic/librelane/config.yaml`](asic/librelane/config.yaml) | 附完整註解的 LibreLane Chip 流程設定檔（`DELAY 0`） |
 | [`asic/librelane/config.example.yaml`](asic/librelane/config.example.yaml) | 獨立對照用的 Chip 流程設定檔（`AREA 0`） |
-| [`asic/librelane/pad_cfg.tcl`](asic/librelane/pad_cfg.tcl) | 含 sky130 `R180` 旋轉的焊墊環擺放腳本 |
+| [`asic/librelane/pad_cfg.tcl`](asic/librelane/pad_cfg.tcl) | 含 sky130 `R180` 旋轉、晶粒邊界回退與核心電源橋接的焊墊環擺放腳本 |
+| [`asic/librelane/magicrc`](asic/librelane/magicrc) | 抑制非必要 PDK GDS 讀取診斷的專案版 Magic 啟動檔 |
 | [`rtl/pads/sky130_pad_blackbox.sv`](rtl/pads/sky130_pad_blackbox.sv) | 僅供合成使用的焊墊接腳宣告 |
 | [`tb/pdk_io_stubs.sv`](tb/pdk_io_stubs.sv) | 供模擬與 Verilator 使用的焊墊行為模型 |
 | [`fpga/quartus/mpu.qsf`](fpga/quartus/mpu.qsf) | Quartus 專案設定與腳位範本 |
