@@ -1,16 +1,11 @@
 # =============================================================================
-# Basic timing constraints -- 50 MHz clock, 20 ns period
-# Update the period here whenever CLK_FREQ is changed in rtl/mpu_top.sv.
+# Timing constraints -- combinational design, no clock
+# -----------------------------------------------------------------------------
+# mpu_top has no clock, reset, or serial interface.  A/B are parallel inputs
+# and C is a parallel output; the path delay is just the AND-gate propagation
+# plus FPGA routing.  If your board flow requires a path-based constraint,
+# uncomment the example below and adjust the budget for your device.
 # =============================================================================
-create_clock -name clk -period 20.000 [get_ports clock_i]
 
-derive_pll_clocks
-derive_clock_uncertainty
-
-# Asynchronous inputs (reset, UART RX) relative to the clock
-set_input_delay  -clock clk -max 5.000 [get_ports {reset_ni serial_rx_i}]
-set_input_delay  -clock clk -min 0.000 [get_ports {reset_ni serial_rx_i}]
-
-# Output requirements relative to the clock
-set_output_delay -clock clk -max 5.000 [get_ports {serial_tx_o frame_busy_o frame_done_o uart_rx_error_o uart_tx_busy_o}]
-set_output_delay -clock clk -min 0.000 [get_ports {serial_tx_o frame_busy_o frame_done_o uart_rx_error_o uart_tx_busy_o}]
+# set_max_delay 10.000 -from [get_ports {matrix_a_i[*] matrix_b_i[*]}] -to [get_ports {matrix_result_o[*]}]
+# set_min_delay 0.000  -from [get_ports {matrix_a_i[*] matrix_b_i[*]}] -to [get_ports {matrix_result_o[*]}]

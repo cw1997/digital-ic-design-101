@@ -1,4 +1,4 @@
-# LibreLane 3.0.17 | sky130A / sky130_fd_sc_hd | UART matrix accelerator
+# LibreLane 3.0.17 | sky130A / sky130_fd_sc_hd | combinational matrix accelerator
 # Chip flow example using LibreLane and sky130A defaults
 #
 # Synthesis: librelane --condensed -T Yosys.Synthesis --run-tag synth-demo config.example.yaml
@@ -41,9 +41,6 @@ VERILOG_FILES:                                                          # Verilo
   - "dir::../../rtl/mpu_top.sv"
   - "dir::../../rtl/operator/operator_and.sv"
   - "dir::../../rtl/operator/operator_shift.sv"
-  - "dir::../../rtl/uart/uart_baud.sv"
-  - "dir::../../rtl/uart/uart_rx.sv"
-  - "dir::../../rtl/uart/uart_tx.sv"
 # VERILOG_INCLUDE_DIRS: null                                            # The Verilog `include` directories. [type: list[Path] | null (default: null); steps: Yosys.JsonHeader, Yosys.Synthesis, Yosys.EQY, Verilator.Lint]
 # VERILOG_DEFINES: null                                                 # Preprocessor defines for input Verilog files. [type: list[str] | null (default: null); steps: Yosys.JsonHeader, Yosys.Synthesis, Yosys.EQY, Verilator.Lint; aliases: SYNTH_DEFINES]
 # VERILOG_POWER_DEFINE: "USE_POWER_PINS"                                # Preprocessor macro that guards explicit RTL power and ground ports. [type: str | null (default: "USE_POWER_PINS"); steps: Yosys.JsonHeader, Yosys.Synthesis, Yosys.EQY, Odb.WriteVerilogHeader, Verilator.Lint; aliases: SYNTH_USE_PG_PINS_DEFINES, SYNTH_POWER_DEFINE]
@@ -194,17 +191,21 @@ PAD_PLACE_IO_TERMINALS:                                                 # Place 
   - "sky130_ef_io__vssio_hvc_clamped_pad/VSSIO_PAD"
 PAD_SOUTH:                                                              # The pad instance names for the south pad row. [type: list[str] | null (default: null); steps: OpenROAD.PadRing]
   - "u_pad_vssio"
-  - "u_pad_reset_n"
-  - "u_pad_clock"
-  - "u_pad_serial_rx"
-  - "u_pad_serial_tx"
+  - "u_pad_a_0_0"
+  - "u_pad_a_0_1"
+  - "u_pad_a_1_0"
+  - "u_pad_a_1_1"
   - "u_pad_vddio"
 PAD_EAST:                                                               # The pad instance names for the east pad row. [type: list[str] | null (default: null); steps: OpenROAD.PadRing]
-  - "u_pad_rx_error"
-  - "u_pad_tx_busy"
+  - "u_pad_b_0_0"
+  - "u_pad_b_0_1"
+  - "u_pad_b_1_0"
+  - "u_pad_b_1_1"
 PAD_NORTH:                                                              # The pad instance names for the north pad row. [type: list[str] | null (default: null); steps: OpenROAD.PadRing]
-  - "u_pad_frame_busy"
-  - "u_pad_frame_done"
+  - "u_pad_c_0_0"
+  - "u_pad_c_0_1"
+  - "u_pad_c_1_0"
+  - "u_pad_c_1_1"
 PAD_WEST:                                                               # The pad instance names for the west pad row. [type: list[str] | null (default: null); steps: OpenROAD.PadRing]
   - "u_pad_vccd"
   - "u_pad_vssd"
@@ -217,7 +218,7 @@ PAD_WEST:                                                               # The pa
 # Clocks, constraints, timing corners, and wire RC
 # -----------------------------------------------------------------------------
 
-CLOCK_PORT: "clock_i"                                                   # The name(s) of the design's clock port(s). [type: null | str | list[str] (default: null); steps: Common]
+CLOCK_PORT: null                                                        # No clock port: the design is purely combinational. [type: null | str | list[str] (default: null); steps: Common]
 # CLOCK_PERIOD: 10.0                                                    # Timing constraint in nanoseconds. The default target is 100 MHz. [type: Decimal (units: ns, default: 10.0); steps: Common]
 # CLOCK_NET: null                                                       # The name of the net input to root clock buffer. If unset, it is presumed to be equal to CLOCK_PORT. [type: null | str | list[str] (default: null); steps: Common]
 # CLOCK_TRANSITION_CONSTRAINT: 0.15                                     # A value for the clock transition/slew for timing analysis. [type: Decimal (units: ns, from PDK/library, required); steps: Common; aliases: SYNTH_CLOCK_TRANSITION]
