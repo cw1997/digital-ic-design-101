@@ -11,20 +11,15 @@ TB="$ROOT/tb"
 OUT="$ROOT/sim_out"
 mkdir -p "$OUT"
 
-# The design tops are rtl/mpu_top.sv and rtl/chip_top.sv.  PDK I/O cells are
-# black boxes in the ASIC flow, so the behavioural stand-ins in tb/ are used
-# for simulation only.  rtl/pads/sky130_pad_blackbox.sv stays synthesis-only.
-RTL_FILES="$(find "$RTL" -name '*.sv' ! -path "$RTL/pads/*" | sort | tr '\n' ' ')"
-STUB_FILES="$TB/pdk_io_stubs.sv"
-
-TESTBENCHES="tb_operator_and tb_operator_shift tb_mpu_top tb_chip_top"
+RTL_FILES="$(find "$RTL" -name '*.sv' | sort | tr '\n' ' ')"
+TESTBENCHES="tb_operator_and tb_operator_shift tb_mpu_top"
 
 if command -v iverilog >/dev/null 2>&1; then
     for TBNAME in $TESTBENCHES; do
         echo "=============================================================="
         echo " Running $TBNAME (Icarus Verilog)"
         echo "=============================================================="
-        iverilog -g2012 -s "$TBNAME" -o "$OUT/$TBNAME.out" $RTL_FILES $STUB_FILES "$TB/$TBNAME.sv"
+        iverilog -g2012 -s "$TBNAME" -o "$OUT/$TBNAME.out" $RTL_FILES "$TB/$TBNAME.sv"
         vvp "$OUT/$TBNAME.out"
     done
 elif command -v verilator >/dev/null 2>&1; then
@@ -39,9 +34,9 @@ elif command -v verilator >/dev/null 2>&1; then
         echo "=============================================================="
         OBJDIR="$OUT/obj_$TBNAME"
         verilator --binary --timing -Wno-fatal \
-            -Wno-TIMESCALEMOD -Wno-DECLFILENAME -Wno-PINCONNECTEMPTY \
+            -Wno-TIMESCALEMOD -Wno-DECLFILENAME \
             --Mdir "$OBJDIR" --top-module "$TBNAME" \
-            $RTL_FILES $STUB_FILES "$TB/$TBNAME.sv"
+            $RTL_FILES "$TB/$TBNAME.sv"
         "$OBJDIR/V$TBNAME"
     done
 else

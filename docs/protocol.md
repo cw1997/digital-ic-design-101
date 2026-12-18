@@ -1,6 +1,6 @@
 # Direct-Interface Reference
 
-This document defines the hardware interface of the Matrix Processing Unit (**MPU**) implemented in [`rtl/mpu_top.sv`](../rtl/mpu_top.sv) and wrapped with I/O pads in [`rtl/chip_top.sv`](../rtl/chip_top.sv).
+This document defines the hardware interface of the Matrix Processing Unit (**MPU**) implemented in [`rtl/mpu_top.sv`](../rtl/mpu_top.sv) and hardened as an MPW core macro with the LibreLane Classic flow.
 
 The design is **purely combinational**. There is no UART, clock, reset, frame header, FSM, handshake, or status flag. Operands are driven directly on parallel input ports and the result appears on a parallel output port.
 
@@ -75,19 +75,17 @@ Drive `matrix_a_i = 4'b1011` and `matrix_b_i = 4'b0111`; `matrix_result_o` becom
 
 ---
 
-## 4. Pad-Level Interface (`chip_top`, 2 × 2)
+## 4. MPW Macro Boundary
 
-`chip_top` keeps the sky130A pad ring but replaces the old UART/status pins with parallel matrix pins:
+The ASIC flow hardens `mpu_top` directly as a **core macro** (`meta.flow: Classic`). Its boundary pins are exactly the three ports in §1: `matrix_a_i`, `matrix_b_i` and `matrix_result_o`. There are no I/O pad instances, no seal ring and no external supply pins—the MPW shuttle supplies those around the macro and connects the standard-cell power rails.
 
-| Side | Pads | Signal |
+| Macro pins | Direction | Default 2 × 2 count |
 | --- | --- | --- |
-| South | `u_pad_a_0_0`, `u_pad_a_0_1`, `u_pad_a_1_0`, `u_pad_a_1_1` | Matrix A inputs |
-| East | `u_pad_b_0_0`, `u_pad_b_0_1`, `u_pad_b_1_0`, `u_pad_b_1_1` | Matrix B inputs |
-| North | `u_pad_c_0_0`, `u_pad_c_0_1`, `u_pad_c_1_0`, `u_pad_c_1_1` | Result C outputs |
-| South | `u_pad_vssio`, `u_pad_vddio` | 3.3 V I/O supply pads |
-| West | `u_pad_vccd`, `u_pad_vssd` | 1.8 V core supply pads |
+| `matrix_a_i` | input | 4 |
+| `matrix_b_i` | input | 4 |
+| `matrix_result_o` | output | 4 |
 
-Input pads use `OE_N = 1` (pad drives core), output pads use `OE_N = 0` (core drives pad). Changing `ROWS`/`COLS` requires adding/removing the corresponding pad instances and updating `PAD_SOUTH`/`PAD_EAST`/`PAD_NORTH` in [`asic/librelane/config.yaml`](../asic/librelane/config.yaml).
+Changing `ROWS`/`COLS` only requires editing the RTL defaults and `SYNTH_PARAMETERS` in [`asic/librelane/config.yaml`](../asic/librelane/config.yaml); no pad map needs updating.
 
 ---
 
@@ -96,8 +94,8 @@ Input pads use `OE_N = 1` (pad drives core), output pads use `OE_N = 0` (core dr
 There is no sequential element in the data path:
 
 - **Latency:** 0 cycles; C follows A/B combinationally.
-- **Clock:** none. `CLOCK_PORT` is `null` in the LibreLane configs.
-- **ASIC timing budget:** `CLOCK_PERIOD: 20.0` in the configs is used only as a convenient combinational path budget (20 ns teaching target), not as a real clock period.
+- **Clock:** none. `CLOCK_PORT` is `null` in the LibreLane config.
+- **ASIC timing budget:** `CLOCK_PERIOD: 20.0` in the config is used only as a convenient combinational path budget (20 ns teaching target), not as a real clock period. `STA_CORNERS` is limited to `nom_tt_025C_1v80` for a fast full flow.
 - **FPGA SDC:** [`fpga/quartus/mpu.sdc`](../fpga/quartus/mpu.sdc) contains no `create_clock`; optional `set_max_delay` examples are commented out.
 
 ---
@@ -126,5 +124,5 @@ A **device** is compatible with this interface if it:
 | [`../README.md`](../README.md) | Project overview, simulation, FPGA, and ASIC guides |
 | [`../rtl/mpu_top.sv`](../rtl/mpu_top.sv) | Combinational top-level implementation |
 | [`../rtl/operator/operator_and.sv`](../rtl/operator/operator_and.sv) | Pure combinational element-wise AND |
-| [`../rtl/chip_top.sv`](../rtl/chip_top.sv) | Full-chip pad-ring wrapper |
+| [`../asic/librelane/config.yaml`](../asic/librelane/config.yaml) | MPW Classic-flow configuration |
 | [`../scripts/gen_vectors.py`](../scripts/gen_vectors.py) | Python golden model |

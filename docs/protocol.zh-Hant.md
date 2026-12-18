@@ -1,6 +1,6 @@
 # 直接輸入介面參考
 
-本文件定義矩陣處理單元（**MPU**）的硬體介面，實作於 [`rtl/mpu_top.sv`](../rtl/mpu_top.sv)，並由 [`rtl/chip_top.sv`](../rtl/chip_top.sv) 加上 I/O PAD 封裝。
+本文件定義矩陣處理單元（**MPU**）的硬體介面，實作於 [`rtl/mpu_top.sv`](../rtl/mpu_top.sv)，並以 LibreLane Classic 流程硬化為 MPW 核心巨集。
 
 此設計為**純組合邏輯**：沒有 UART、時脈、重置、訊框標頭、狀態機、握手訊號或狀態旗標。運算元直接由平行輸入埠輸入，結果由平行輸出埠輸出。
 
@@ -75,19 +75,17 @@ C = 0 0 1 1
 
 ---
 
-## 4. PAD 層介面（`chip_top`，2 × 2）
+## 4. MPW 巨集邊界
 
-`chip_top` 保留 sky130A PAD ring，但把原本的 UART／狀態接腳換成平行矩陣接腳：
+ASIC 流程直接將 `mpu_top` 硬化為**核心巨集**（`meta.flow: Classic`）。巨集邊界接腳就是第 1 節的三個埠：`matrix_a_i`、`matrix_b_i` 與 `matrix_result_o`。沒有 I/O PAD 實例、密封環或外部電源腳；PAD 環與對外供電由 MPW shuttle 在巨集外圍提供，標準元件電源軌亦由 shuttle 連接。
 
-| 邊 | PAD | 訊號 |
+| 巨集接腳 | 方向 | 預設 2 × 2 數量 |
 | --- | --- | --- |
-| 南 | `u_pad_a_0_0`、`u_pad_a_0_1`、`u_pad_a_1_0`、`u_pad_a_1_1` | 矩陣 A 輸入 |
-| 東 | `u_pad_b_0_0`、`u_pad_b_0_1`、`u_pad_b_1_0`、`u_pad_b_1_1` | 矩陣 B 輸入 |
-| 北 | `u_pad_c_0_0`、`u_pad_c_0_1`、`u_pad_c_1_0`、`u_pad_c_1_1` | 結果 C 輸出 |
-| 南 | `u_pad_vssio`、`u_pad_vddio` | 3.3 V I/O 電源 PAD |
-| 西 | `u_pad_vccd`、`u_pad_vssd` | 1.8 V core 電源 PAD |
+| `matrix_a_i` | 輸入 | 4 |
+| `matrix_b_i` | 輸入 | 4 |
+| `matrix_result_o` | 輸出 | 4 |
 
-輸入 PAD 使用 `OE_N = 1`（PAD 驅動 core），輸出 PAD 使用 `OE_N = 0`（core 驅動 PAD）。變更 `ROWS`/`COLS` 時，必須同步增減 PAD 實例，並更新 [`asic/librelane/config.yaml`](../asic/librelane/config.yaml) 中的 `PAD_SOUTH`／`PAD_EAST`／`PAD_NORTH`。
+變更 `ROWS`/`COLS` 時，只需修改 RTL 預設值與 [`asic/librelane/config.yaml`](../asic/librelane/config.yaml) 中的 `SYNTH_PARAMETERS`，不需要更新任何焊墊對照表。
 
 ---
 
@@ -97,7 +95,7 @@ C = 0 0 1 1
 
 - **延遲：** 0 個週期；C 直接跟隨 A/B 的組合變化。
 - **時脈：** 無。LibreLane 設定中 `CLOCK_PORT` 為 `null`。
-- **ASIC 時序預算：** 設定中的 `CLOCK_PERIOD: 20.0` 僅作為組合路徑的教學時序預算（20 ns），不是實際時脈週期。
+- **ASIC 時序預算：** 設定中的 `CLOCK_PERIOD: 20.0` 僅作為組合路徑的教學時序預算（20 ns），不是實際時脈週期。`STA_CORNERS` 限縮為 `nom_tt_025C_1v80`，讓完整流程更快完成。
 - **FPGA SDC：** [`fpga/quartus/mpu.sdc`](../fpga/quartus/mpu.sdc) 沒有 `create_clock`；`set_max_delay` 範例以註解保留。
 
 ---
@@ -126,5 +124,5 @@ C = 0 0 1 1
 | [`../README.md`](../README.md) | 專案總覽、模擬、FPGA 與 ASIC 指南 |
 | [`../rtl/mpu_top.sv`](../rtl/mpu_top.sv) | 純組合邏輯頂層實作 |
 | [`../rtl/operator/operator_and.sv`](../rtl/operator/operator_and.sv) | 純組合逐元素 AND |
-| [`../rtl/chip_top.sv`](../rtl/chip_top.sv) | 全晶片 PAD ring 封裝 |
+| [`../asic/librelane/config.yaml`](../asic/librelane/config.yaml) | MPW Classic 流程設定 |
 | [`../scripts/gen_vectors.py`](../scripts/gen_vectors.py) | Python golden model |
