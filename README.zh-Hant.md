@@ -80,6 +80,7 @@ ASIC 目標是 **MPW（multi-project wafer）核心巨集**：LibreLane 以 Clas
 │   └── mpu.sdc                   # 無時脈 SDC（僅含註解的路徑延遲範例）
 ├── asic/librelane/               # LibreLane MPW 巨集流程
 │   ├── config.yaml               # 單一 Classic 流程設定（2x2、單一時序角）
+│   ├── config.example.yaml       # 8x8 實驗設定（放大平面規劃）
 │   └── runs/                     # 執行結果目錄（git 忽略）
 ├── scripts/
 │   ├── run_sim.sh                # 編譯並執行全部 3 個 testbench（Icarus 或 Verilator）
@@ -252,9 +253,12 @@ librelane --condensed -T Yosys.Synthesis --run-tag mpw-synth config.yaml
 
 # 完整 RTL 到 GDSII 巨集（含簽核檢查）
 librelane --condensed --run-tag mpw config.yaml
+
+# 8x8 矩陣實驗（放大平面規劃、二極體專用天線修復）
+librelane --condensed --run-tag dim_8 ./config.example.yaml
 ```
 
-產出位於 `runs/mpw/final/gds/mpu_top.gds`、`runs/mpw/final/lef/mpu_top.lef` 與 `runs/mpw/final/nl/mpu_top.nl.v`。
+產出位於 `runs/mpw/final/gds/mpu_top.gds`、`runs/mpw/final/lef/mpu_top.lef` 與 `runs/mpw/final/nl/mpu_top.nl.v`。重用既有 run tag 時請加 `--overwrite`。
 
 ### 10.2 提速策略與設定
 
@@ -320,6 +324,9 @@ librelane --condensed --run-tag mpw config.yaml
 | Quartus 回報腳位未指定 | 檢查 `mpu.qsf` 的腳位名稱是否與 packed 埠一致，例如 `matrix_a_i[0][0]`。 |
 | 輸入改變但結果不變 | 本設計沒有時脈：請在組合邏輯穩定後再取樣；並確認 A/B 確實有被驅動。 |
 | 簽核檢查回報違例 | MPW 設定保持嚴格簽核；請檢查 `runs/mpw/` 下的報告，而不是停用檢查器。 |
+| `[PPL-0024] Number of IO pins (...) exceeds maximum number of available positions (...)` | die 周長不足以容納平行埠腳位（相對尺寸不會考慮腳位數量）。請改用絕對尺寸：`config.example.yaml` 以 100 × 100 µm die / 60 × 60 µm core 容納 8×8（192 腳）；16×16（768 腳）需要 300 × 300 µm die / 240 × 240 µm core；32×32（3072 腳）使用 1000 × 1000 µm / 800 × 800 µm。每腳約需 1.36 µm die 周長。 |
+| `[GPL-0301] Utilization ... exceeds 100%` | `config.yaml` 中 100 × 100 µm die / 60 × 60 µm core 是為 2×2 設計。加大矩陣時必須同步放大 `DIE_AREA` / `CORE_AREA` 與 `SYNTH_PARAMETERS`；實測平面規劃值見 `[PPL-0024]` 一列。 |
+| 天線修復出現 `[GRT-0183] heap underflow during 3D maze routing` | 32×32 密集網表中，jumper 式天線修復可能崩潰。`config.example.yaml` 已啟用 `GRT_ANTENNA_REPAIR_DIODE_ONLY: true`（DRT 亦同），天線簽核仍可通過。 |
 
 ---
 
@@ -345,4 +352,5 @@ librelane --condensed --run-tag mpw config.yaml
 | [`docs/protocol.md`](docs/protocol.md) | 直接平行介面與 row-major 順序（英文） |
 | [`docs/protocol.zh-Hant.md`](docs/protocol.zh-Hant.md) | 直接平行介面參考（繁體中文） |
 | [`asic/librelane/config.yaml`](asic/librelane/config.yaml) | 單一 LibreLane Classic 流程 MPW 巨集設定 |
+| [`asic/librelane/config.example.yaml`](asic/librelane/config.example.yaml) | Classic 流程設定的 8×8 實驗版本 |
 | [`fpga/quartus/mpu.qsf`](fpga/quartus/mpu.qsf) | Quartus 專案設定與平行腳位範本 |

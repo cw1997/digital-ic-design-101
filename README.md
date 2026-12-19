@@ -80,6 +80,7 @@ The same core RTL feeds both the FPGA and ASIC toolchains.
 │   └── mpu.sdc                   # No-clock SDC (commented path-delay example)
 ├── asic/librelane/               # LibreLane RTL-to-GDSII MPW macro flow
 │   ├── config.yaml               # Single Classic-flow config (2x2, one timing corner)
+│   ├── config.example.yaml       # 8x8 experiment config (larger floorplan)
 │   └── runs/                     # Generated run directories (git-ignored)
 ├── scripts/
 │   ├── run_sim.sh                # Compiles and runs all 3 testbenches (Icarus or Verilator)
@@ -252,9 +253,12 @@ librelane --condensed -T Yosys.Synthesis --run-tag mpw-synth config.yaml
 
 # Full RTL-to-GDSII macro with signoff checks
 librelane --condensed --run-tag mpw config.yaml
+
+# 8x8 matrix experiment (scaled floorplan + diode-only antenna repair)
+librelane --condensed --run-tag dim_8 ./config.example.yaml
 ```
 
-Output: `runs/mpw/final/gds/mpu_top.gds`, `runs/mpw/final/lef/mpu_top.lef` and `runs/mpw/final/nl/mpu_top.nl.v`.
+Output: `runs/mpw/final/gds/mpu_top.gds`, `runs/mpw/final/lef/mpu_top.lef` and `runs/mpw/final/nl/mpu_top.nl.v`. Use `--overwrite` when reusing an existing run tag.
 
 ### 10.2 Speed policy and config settings
 
@@ -320,6 +324,9 @@ Older directories under `asic/librelane/runs/` were produced by earlier versions
 | Quartus reports unused/unassigned pins | Check that `mpu.qsf` pin names match the packed ports, e.g. `matrix_a_i[0][0]`. |
 | Result does not change when inputs change | This design has no clock: sample after combinational settling; check that A/B are actually driven. |
 | Signoff reports a violation | Unlike the old teaching profiles, the MPW config keeps the signoff checks strict; investigate the report under `runs/mpw/` instead of disabling the checker. |
+| `[PPL-0024] Number of IO pins (...) exceeds maximum number of available positions (...)` | The die perimeter is too small for the parallel ports (relative sizing does not account for pins). Use absolute sizing: `config.example.yaml` uses 100 × 100 µm die / 60 × 60 µm core for 8×8 (192 pins); 16×16 (768 pins) needs a 300 × 300 µm die / 240 × 240 µm core; 32×32 (3072 pins) uses 1000 × 1000 µm / 800 × 800 µm. A die perimeter of about 1.36 µm per pin is required. |
+| `[GPL-0301] Utilization ... exceeds 100%` | The fixed 100 × 100 µm die / 60 × 60 µm core in `config.yaml` is sized for 2×2. For bigger matrices, scale `DIE_AREA` / `CORE_AREA` together with `SYNTH_PARAMETERS`; see the `[PPL-0024]` row for tested floorplans. |
+| `[GRT-0183] heap underflow during 3D maze routing` in antenna repair | On the dense 32×32 netlist, jumper-based antenna repair can crash. `config.example.yaml` already sets `GRT_ANTENNA_REPAIR_DIODE_ONLY: true` (and the DRT equivalent); antenna signoff is still clean. |
 
 ---
 
@@ -345,4 +352,5 @@ Older directories under `asic/librelane/runs/` were produced by earlier versions
 | [`docs/protocol.md`](docs/protocol.md) | Direct parallel interface and row-major ordering (English) |
 | [`docs/protocol.zh-Hant.md`](docs/protocol.zh-Hant.md) | Traditional Chinese version of the interface reference |
 | [`asic/librelane/config.yaml`](asic/librelane/config.yaml) | Single LibreLane Classic-flow MPW macro configuration |
+| [`asic/librelane/config.example.yaml`](asic/librelane/config.example.yaml) | 8×8 experiment variant of the Classic-flow configuration |
 | [`fpga/quartus/mpu.qsf`](fpga/quartus/mpu.qsf) | Quartus project settings and parallel-pin template |
